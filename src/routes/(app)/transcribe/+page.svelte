@@ -107,7 +107,7 @@
 		<header>
 			<h1 class="text-2xl font-semibold">Transcribe audio</h1>
 			<p class="mt-2 text-sm opacity-70">
-				FonadaLabs Kapture V3 · Upload a recording and get its exact ASR transcript.
+				FonadaLabs Kapture 3.1 · Upload a recording and get its ASR transcript.
 			</p>
 			<p class="mt-1 text-sm opacity-70">
 				No chat model is needed. Results appear after processing completes.
@@ -115,7 +115,7 @@
 		</header>
 		{#if !enabled}
 			<div role="status" class="rounded-xl border p-4 text-sm">
-				Select FonadaLabs Kapture V3 and configure its API key in admin Audio settings first.
+				Select FonadaLabs Kapture 3.1 and configure its API key in admin Audio settings first.
 				{#if $user?.role === 'admin'}<a class="underline" href="/settings/admin/audio"
 						>Open Audio settings</a
 					>{/if}

@@ -1620,6 +1620,7 @@ DEEPGRAM_API_KEY = os.getenv('DEEPGRAM_API_KEY', '')
 AUDIO_STT_FONADALABS_API_KEY = os.getenv('AUDIO_STT_FONADALABS_API_KEY', '')
 AUDIO_STT_FONADALABS_API_BASE_URL = os.getenv('AUDIO_STT_FONADALABS_API_BASE_URL', 'https://api.fonada.ai')
 AUDIO_STT_FONADALABS_LANGUAGE = os.getenv('AUDIO_STT_FONADALABS_LANGUAGE', 'en')
+AUDIO_STT_FONADALABS_MODE = os.getenv('AUDIO_STT_FONADALABS_MODE', 'native')
 
 # ElevenLabs configuration
 ELEVENLABS_API_BASE_URL = os.getenv('ELEVENLABS_API_BASE_URL', 'https://api.elevenlabs.io')
@@ -1678,6 +1679,9 @@ AUDIO_TTS_OPENAI_PARAMS = audio_tts_openai_params
 
 
 AUDIO_TTS_API_KEY = os.getenv('AUDIO_TTS_API_KEY', '')
+AUDIO_TTS_FONADALABS_API_KEY = os.getenv('AUDIO_TTS_FONADALABS_API_KEY', '')
+AUDIO_TTS_FONADALABS_API_BASE_URL = os.getenv('AUDIO_TTS_FONADALABS_API_BASE_URL', 'https://api.fonada.ai')
+AUDIO_TTS_FONADALABS_LANGUAGE = os.getenv('AUDIO_TTS_FONADALABS_LANGUAGE', 'en')
 
 AUDIO_TTS_ENGINE = os.getenv('AUDIO_TTS_ENGINE', '')
 
@@ -3391,6 +3395,7 @@ DEFAULT_CONFIG = {
     'audio.stt.fonadalabs.api_key': AUDIO_STT_FONADALABS_API_KEY,
     'audio.stt.fonadalabs.api_base_url': AUDIO_STT_FONADALABS_API_BASE_URL,
     'audio.stt.fonadalabs.language': AUDIO_STT_FONADALABS_LANGUAGE,
+    'audio.stt.fonadalabs.mode': AUDIO_STT_FONADALABS_MODE,
     'audio.stt.openai.api_base_url': AUDIO_STT_OPENAI_API_BASE_URL,
     'audio.stt.openai.api_key': AUDIO_STT_OPENAI_API_KEY,
     'audio.stt.openai.api_request_format': AUDIO_STT_OPENAI_API_REQUEST_FORMAT,
@@ -3409,6 +3414,9 @@ DEFAULT_CONFIG = {
     'audio.tts.openai.api_base_url': AUDIO_TTS_OPENAI_API_BASE_URL,
     'audio.tts.openai.api_key': AUDIO_TTS_OPENAI_API_KEY,
     'audio.tts.openai.params': AUDIO_TTS_OPENAI_PARAMS,
+    'audio.tts.fonadalabs.api_key': AUDIO_TTS_FONADALABS_API_KEY,
+    'audio.tts.fonadalabs.api_base_url': AUDIO_TTS_FONADALABS_API_BASE_URL,
+    'audio.tts.fonadalabs.language': AUDIO_TTS_FONADALABS_LANGUAGE,
     'audio.tts.api_key': AUDIO_TTS_API_KEY,
     'audio.realtime.enabled': AUDIO_REALTIME_ENABLED,
     'audio.realtime.provider': AUDIO_REALTIME_PROVIDER,

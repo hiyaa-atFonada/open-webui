@@ -69,6 +69,9 @@
 	let TTS_AZURE_SPEECH_OUTPUT_FORMAT = '';
 	let TTS_MISTRAL_API_KEY = '';
 	let TTS_MISTRAL_API_BASE_URL = '';
+	let TTS_FONADALABS_API_KEY = '';
+	let TTS_FONADALABS_API_BASE_URL = 'https://api.fonada.ai';
+	let TTS_FONADALABS_LANGUAGE = 'en';
 
 	let STT_OPENAI_API_BASE_URL = '';
 	let STT_OPENAI_API_KEY = '';
@@ -87,6 +90,7 @@
 	let STT_FONADALABS_API_KEY = '';
 	let STT_FONADALABS_API_BASE_URL = 'https://api.fonada.ai';
 	let STT_FONADALABS_LANGUAGE = 'en';
+	let STT_FONADALABS_MODE: 'native' | 'codemix' = 'native';
 	let STT_MISTRAL_API_KEY = '';
 	let STT_MISTRAL_API_BASE_URL = '';
 	let STT_MISTRAL_USE_CHAT_COMPLETIONS = false;
@@ -122,6 +126,9 @@
 		AUDIO_TTS_AZURE_SPEECH_OUTPUT_FORMAT: TTS_AZURE_SPEECH_OUTPUT_FORMAT,
 		AUDIO_TTS_MISTRAL_API_KEY: TTS_MISTRAL_API_KEY,
 		AUDIO_TTS_MISTRAL_API_BASE_URL: TTS_MISTRAL_API_BASE_URL,
+		AUDIO_TTS_FONADALABS_API_KEY: TTS_FONADALABS_API_KEY,
+		AUDIO_TTS_FONADALABS_API_BASE_URL: TTS_FONADALABS_API_BASE_URL,
+		AUDIO_TTS_FONADALABS_LANGUAGE: TTS_FONADALABS_LANGUAGE,
 		AUDIO_STT_OPENAI_API_BASE_URL: STT_OPENAI_API_BASE_URL,
 		AUDIO_STT_OPENAI_API_KEY: STT_OPENAI_API_KEY,
 		AUDIO_STT_OPENAI_API_REQUEST_FORMAT: STT_OPENAI_API_REQUEST_FORMAT,
@@ -139,6 +146,7 @@
 		FONADALABS_API_KEY: STT_FONADALABS_API_KEY,
 		FONADALABS_API_BASE_URL: STT_FONADALABS_API_BASE_URL,
 		FONADALABS_LANGUAGE: STT_FONADALABS_LANGUAGE,
+		FONADALABS_MODE: STT_FONADALABS_MODE,
 		AUDIO_STT_MISTRAL_API_KEY: STT_MISTRAL_API_KEY,
 		AUDIO_STT_MISTRAL_API_BASE_URL: STT_MISTRAL_API_BASE_URL,
 		AUDIO_STT_MISTRAL_USE_CHAT_COMPLETIONS: STT_MISTRAL_USE_CHAT_COMPLETIONS
@@ -173,6 +181,7 @@
 		FONADALABS_API_KEY: 'FonadaLabs API key',
 		FONADALABS_API_BASE_URL: 'FonadaLabs API base URL',
 		FONADALABS_LANGUAGE: 'FonadaLabs source language',
+		FONADALABS_MODE: 'FonadaLabs transcription mode',
 		AUDIO_STT_AZURE_API_KEY: $i18n.t('settings.admin.audio.sttAzureApiKey.label'),
 		AUDIO_STT_AZURE_REGION: $i18n.t('settings.admin.audio.sttAzureRegion.label'),
 		AUDIO_STT_AZURE_LOCALES: $i18n.t('settings.admin.audio.languageLocales.label'),
@@ -192,6 +201,9 @@
 		AUDIO_TTS_AZURE_SPEECH_BASE_URL: $i18n.t('settings.admin.audio.ttsAzureSpeechBaseUrl.label'),
 		AUDIO_TTS_MISTRAL_API_BASE_URL: $i18n.t('settings.admin.audio.ttsMistralApiBaseUrl.label'),
 		AUDIO_TTS_MISTRAL_API_KEY: $i18n.t('settings.admin.audio.ttsMistralApiKey.label'),
+		AUDIO_TTS_FONADALABS_API_KEY: 'FonadaLabs TTS API key',
+		AUDIO_TTS_FONADALABS_API_BASE_URL: 'FonadaLabs TTS API base URL',
+		AUDIO_TTS_FONADALABS_LANGUAGE: 'FonadaLabs TTS language',
 		AUDIO_TTS_VOICE: $i18n.t('settings.admin.audio.ttsVoice.label'),
 		AUDIO_TTS_MODEL: $i18n.t('settings.admin.audio.ttsModel.label'),
 		AUDIO_TTS_OPENAI_PARAMS: $i18n.t('settings.admin.audio.additionalParameters.label'),
@@ -209,7 +221,8 @@
 		'AUDIO_STT_MISTRAL_API_KEY',
 		'AUDIO_TTS_OPENAI_API_KEY',
 		'AUDIO_TTS_API_KEY',
-		'AUDIO_TTS_MISTRAL_API_KEY'
+		'AUDIO_TTS_MISTRAL_API_KEY',
+		'AUDIO_TTS_FONADALABS_API_KEY'
 	];
 
 	type Voice = {
@@ -323,6 +336,9 @@
 				AZURE_SPEECH_OUTPUT_FORMAT: TTS_AZURE_SPEECH_OUTPUT_FORMAT,
 				MISTRAL_API_KEY: TTS_MISTRAL_API_KEY,
 				MISTRAL_API_BASE_URL: TTS_MISTRAL_API_BASE_URL,
+				FONADALABS_API_KEY: TTS_FONADALABS_API_KEY,
+				FONADALABS_API_BASE_URL: TTS_FONADALABS_API_BASE_URL,
+				FONADALABS_LANGUAGE: TTS_FONADALABS_LANGUAGE,
 				SPLIT_ON: TTS_SPLIT_ON
 			},
 			stt: {
@@ -340,6 +356,7 @@
 				FONADALABS_API_KEY: STT_FONADALABS_API_KEY,
 				FONADALABS_API_BASE_URL: STT_FONADALABS_API_BASE_URL,
 				FONADALABS_LANGUAGE: STT_FONADALABS_LANGUAGE,
+				FONADALABS_MODE: STT_FONADALABS_MODE,
 				AZURE_API_KEY: STT_AZURE_API_KEY,
 				AZURE_REGION: STT_AZURE_REGION,
 				AZURE_LOCALES: STT_AZURE_LOCALES,
@@ -387,6 +404,9 @@
 			TTS_AZURE_SPEECH_OUTPUT_FORMAT = res.tts.AZURE_SPEECH_OUTPUT_FORMAT;
 			TTS_MISTRAL_API_KEY = res.tts.MISTRAL_API_KEY;
 			TTS_MISTRAL_API_BASE_URL = res.tts.MISTRAL_API_BASE_URL;
+			TTS_FONADALABS_API_KEY = res.tts.FONADALABS_API_KEY ?? '';
+			TTS_FONADALABS_API_BASE_URL = res.tts.FONADALABS_API_BASE_URL ?? 'https://api.fonada.ai';
+			TTS_FONADALABS_LANGUAGE = res.tts.FONADALABS_LANGUAGE ?? 'en';
 
 			realtime = {
 				...realtime,
@@ -414,6 +434,7 @@
 			STT_FONADALABS_API_KEY = res.stt.FONADALABS_API_KEY ?? '';
 			STT_FONADALABS_API_BASE_URL = res.stt.FONADALABS_API_BASE_URL ?? 'https://api.fonada.ai';
 			STT_FONADALABS_LANGUAGE = res.stt.FONADALABS_LANGUAGE ?? 'en';
+			STT_FONADALABS_MODE = res.stt.FONADALABS_MODE ?? 'native';
 			STT_MISTRAL_API_KEY = res.stt.MISTRAL_API_KEY;
 			STT_MISTRAL_API_BASE_URL = res.stt.MISTRAL_API_BASE_URL;
 			STT_MISTRAL_USE_CHAT_COMPLETIONS = res.stt.MISTRAL_USE_CHAT_COMPLETIONS;
@@ -582,7 +603,7 @@
 					<option value="openai">{$i18n.t('OpenAI')}</option>
 					<option value="web">{$i18n.t('Web API')}</option>
 					<option value="deepgram">{$i18n.t('Deepgram')}</option>
-					<option value="fonadalabs">FonadaLabs Kapture V3</option>
+					<option value="fonadalabs">FonadaLabs Kapture 3.1</option>
 					<option value="azure">{$i18n.t('Azure AI Speech')}</option>
 					<option value="mistral">{$i18n.t('MistralAI')}</option>
 				</SettingsSelect>
@@ -684,6 +705,7 @@
 				</AdminSettingField>
 				<AdminSettingField label="Default source language">
 					<SettingsSelect bind:value={STT_FONADALABS_LANGUAGE}>
+						<option value="auto">Detect automatically</option>
 						<option value="en">English</option><option value="bn">Bengali</option><option value="gu"
 							>Gujarati</option
 						><option value="hi">Hindi</option><option value="kn">Kannada</option><option value="ml"
@@ -691,6 +713,12 @@
 						><option value="mr">Marathi</option><option value="or">Odia</option><option value="pa"
 							>Punjabi</option
 						><option value="ta">Tamil</option><option value="te">Telugu</option>
+					</SettingsSelect>
+				</AdminSettingField>
+				<AdminSettingField label="Transcription mode">
+					<SettingsSelect bind:value={STT_FONADALABS_MODE}>
+						<option value="native">Native script</option>
+						<option value="codemix">Code-mix (auto, Hindi, Tamil, Telugu)</option>
 					</SettingsSelect>
 				</AdminSettingField>
 			{:else if STT_ENGINE === 'deepgram'}
@@ -902,6 +930,9 @@
 						} else if (value === 'mistral') {
 							TTS_VOICE = '';
 							TTS_MODEL = 'voxtral-mini-tts-2603';
+						} else if (value === 'fonadalabs') {
+							TTS_VOICE = '';
+							TTS_MODEL = 'klone_v3_flash';
 						} else {
 							TTS_VOICE = '';
 							TTS_MODEL = '';
@@ -921,6 +952,7 @@
 					<option value="elevenlabs">{$i18n.t('ElevenLabs')}</option>
 					<option value="azure">{$i18n.t('Azure AI Speech')}</option>
 					<option value="mistral">{$i18n.t('MistralAI')}</option>
+					<option value="fonadalabs">FonadaLabs Klone V3 Flash</option>
 				</SettingsSelect>
 			</AdminSettingRow>
 
@@ -989,6 +1021,40 @@
 						/>
 					</AdminSettingField>
 				</div>
+			{:else if TTS_ENGINE === 'fonadalabs'}
+				<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+					<AdminSettingField label="FonadaLabs TTS API key">
+						<SensitiveInput variant="settings" bind:value={TTS_FONADALABS_API_KEY} required />
+					</AdminSettingField>
+					<AdminSettingField label="FonadaLabs TTS API base URL" forId="tts-fonadalabs-base-url">
+						<input
+							id="tts-fonadalabs-base-url"
+							class={inputClass}
+							bind:value={TTS_FONADALABS_API_BASE_URL}
+							required
+						/>
+					</AdminSettingField>
+				</div>
+				<AdminSettingField label="Speech language">
+					<SettingsSelect
+						bind:value={TTS_FONADALABS_LANGUAGE}
+						on:change={async () => {
+							TTS_VOICE = '';
+							await updateConfigHandler();
+							await getVoices();
+						}}
+					>
+						<option value="en">English</option><option value="bn">Bengali</option><option value="gu"
+							>Gujarati</option
+						><option value="hi">Hindi</option><option value="kn">Kannada</option><option value="ml"
+							>Malayalam</option
+						><option value="mr">Marathi</option><option value="or">Odia</option><option value="pa"
+							>Punjabi</option
+						><option value="ta">Tamil</option><option value="te">Telugu</option><option value="ur"
+							>Urdu</option
+						>
+					</SettingsSelect>
+				</AdminSettingField>
 			{:else if TTS_ENGINE === 'mistral'}
 				<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 					<AdminSettingField
@@ -1113,7 +1179,7 @@
 						/>
 					</AdminSettingField>
 				{/if}
-			{:else if TTS_ENGINE === 'elevenlabs' || TTS_ENGINE === 'mistral'}
+			{:else if TTS_ENGINE === 'elevenlabs' || TTS_ENGINE === 'mistral' || TTS_ENGINE === 'fonadalabs'}
 				<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 					<AdminSettingField
 						label={$i18n.t('settings.admin.audio.ttsVoice.label')}

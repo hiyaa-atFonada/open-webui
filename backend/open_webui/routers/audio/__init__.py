@@ -96,6 +96,9 @@ TTS_CONFIG_KEYS = {
     'AZURE_SPEECH_OUTPUT_FORMAT': 'audio.tts.azure.speech_output_format',
     'MISTRAL_API_KEY': 'audio.tts.mistral.api_key',
     'MISTRAL_API_BASE_URL': 'audio.tts.mistral.api_base_url',
+    'FONADALABS_API_KEY': 'audio.tts.fonadalabs.api_key',
+    'FONADALABS_API_BASE_URL': 'audio.tts.fonadalabs.api_base_url',
+    'FONADALABS_LANGUAGE': 'audio.tts.fonadalabs.language',
 }
 
 REALTIME_CONFIG_KEYS = {
@@ -124,6 +127,7 @@ STT_CONFIG_KEYS = {
     'FONADALABS_API_KEY': 'audio.stt.fonadalabs.api_key',
     'FONADALABS_API_BASE_URL': 'audio.stt.fonadalabs.api_base_url',
     'FONADALABS_LANGUAGE': 'audio.stt.fonadalabs.language',
+    'FONADALABS_MODE': 'audio.stt.fonadalabs.mode',
     'AZURE_API_KEY': 'audio.stt.azure.api_key',
     'AZURE_REGION': 'audio.stt.azure.region',
     'AZURE_LOCALES': 'audio.stt.azure.locales',
@@ -359,6 +363,9 @@ class TTSConfigForm(BaseModel):
     AZURE_SPEECH_OUTPUT_FORMAT: str
     MISTRAL_API_KEY: str
     MISTRAL_API_BASE_URL: str
+    FONADALABS_API_KEY: str = ''
+    FONADALABS_API_BASE_URL: str = 'https://api.fonada.ai'
+    FONADALABS_LANGUAGE: str = 'en'
 
 
 class STTConfigForm(BaseModel):
@@ -374,6 +381,7 @@ class STTConfigForm(BaseModel):
     FONADALABS_API_KEY: str = ''
     FONADALABS_API_BASE_URL: str = 'https://api.fonada.ai'
     FONADALABS_LANGUAGE: str = 'en'
+    FONADALABS_MODE: Literal['native', 'codemix'] = 'native'
     AZURE_API_KEY: str
     AZURE_REGION: str
     AZURE_LOCALES: str
@@ -838,6 +846,62 @@ async def _tts_mistral(request, payload, file_path, file_body_path, user):
         await _raise_tts_error(exc, r)
 
 
+FONADALABS_TTS_LANGUAGES = {'bn', 'en', 'gu', 'hi', 'kn', 'ml', 'mr', 'or', 'pa', 'ta', 'te', 'ur'}
+
+
+async def _tts_fonadalabs(request, payload, file_path, file_body_path, user):
+    """Generate browser-playable MP3 via FonadaLabs Klone V3 Flash."""
+    api_key = await Config.get('audio.tts.fonadalabs.api_key')
+    base_url = (await Config.get('audio.tts.fonadalabs.api_base_url') or 'https://api.fonada.ai').rstrip('/')
+    language = (await Config.get('audio.tts.fonadalabs.language') or 'en').lower().split('-')[0]
+    voice = payload.get('voice') or await Config.get('audio.tts.voice')
+    text = payload.get('input')
+    if not api_key:
+        raise HTTPException(400, 'Configure the FonadaLabs TTS API key.')
+    if language not in FONADALABS_TTS_LANGUAGES:
+        raise HTTPException(400, f'FonadaLabs Klone V3 Flash does not support language: {language}')
+    if not isinstance(voice, str) or not voice.strip():
+        raise HTTPException(400, 'Select a FonadaLabs voice.')
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 5000:
+        raise HTTPException(400, 'FonadaLabs TTS text must contain 1 to 5,000 characters.')
+
+    form = aiohttp.FormData()
+    for field, value in {
+        'text': text,
+        'model': 'klone_v3_flash',
+        'share_id': voice.strip(),
+        'language': language,
+        'output_audio_codec': 'mp3',
+    }.items():
+        form.add_field(field, value)
+    try:
+        session = await get_session()
+        async with session.post(
+            f'{base_url}/v1/text-to-speech',
+            data=form,
+            headers={'Authorization': f'Bearer {api_key}'},
+            ssl=AIOHTTP_CLIENT_SESSION_SSL,
+        ) as response:
+            if response.status >= 400:
+                try:
+                    body = await response.json(content_type=None)
+                except (ValueError, aiohttp.ContentTypeError):
+                    body = {}
+                detail = body.get('detail') if isinstance(body, dict) else None
+                message = detail.get('message') if isinstance(detail, dict) else detail
+                raise HTTPException(
+                    502, f'FonadaLabs TTS failed (HTTP {response.status}): {message or "provider error"}'
+                )
+            audio = await response.read()
+            if not audio or not response.headers.get('Content-Type', '').lower().startswith('audio/mpeg'):
+                raise HTTPException(502, 'FonadaLabs TTS returned empty or unexpected audio.')
+            await _write_tts_cache(file_path, audio, file_body_path, payload, 'audio/mpeg')
+    except aiohttp.ClientError as exc:
+        log.warning('FonadaLabs TTS connection failed: %s', type(exc).__name__)
+        raise HTTPException(502, 'Could not connect to FonadaLabs TTS.') from None
+    return FileResponse(file_path, media_type='audio/mpeg')
+
+
 # Dispatcher map: engine name -> handler
 _TTS_ENGINES = {
     'openai': _tts_openai,
@@ -846,6 +910,7 @@ _TTS_ENGINES = {
     'azure': _tts_azure,
     'transformers': _tts_transformers,
     'mistral': _tts_mistral,
+    'fonadalabs': _tts_fonadalabs,
 }
 
 
@@ -911,6 +976,9 @@ async def speech(request: Request, user=Depends(get_verified_user)):
             + str(await Config.get('audio.tts.azure.speech_output_format')).encode('utf-8')
             + str(await Config.get('audio.tts.azure.speech_base_url')).encode('utf-8')
             + str(await Config.get('audio.tts.mistral.api_base_url')).encode('utf-8')
+            + str(await Config.get('audio.tts.fonadalabs.api_base_url')).encode('utf-8')
+            + str(await Config.get('audio.tts.fonadalabs.language')).encode('utf-8')
+            + (str(await Config.get('audio.tts.voice')).encode('utf-8') if engine == 'fonadalabs' else b'')
             + (b':slim' if USE_SLIM else b'')
         ).hexdigest()
 
@@ -1068,20 +1136,22 @@ async def _transcribe_openai(request, file_path, filename, languages, file_dir, 
         raise Exception(detail if detail else 'Open WebUI: Server Connection Error')
 
 
-FONADALABS_LANGUAGES = {'en', 'bn', 'gu', 'hi', 'kn', 'ml', 'mr', 'or', 'pa', 'ta', 'te'}
+FONADALABS_LANGUAGES = {'auto', 'en', 'bn', 'gu', 'hi', 'kn', 'ml', 'mr', 'or', 'pa', 'ta', 'te'}
 FONADALABS_FORMATS = {'wav', 'mp3', 'flac', 'm4a', 'ogg', 'opus', 'aac'}
 
 
-async def _request_fonadalabs_transcript(base_url, api_key, language, upload_path, audio_chunks):
+async def _request_fonadalabs_transcript(base_url, api_key, language, mode, upload_path, audio_chunks):
     """Submit fresh multipart streams and retry transient provider failures."""
     session = await get_session()
     for attempt in range(3):
         # FormData and its file stream are single-use; rebuild them for each attempt.
         form = aiohttp.FormData()
-        form.add_field('language_id', language)
+        form.add_field('model', 'kapture_v3_1')
+        form.add_field('language', language)
+        form.add_field('mode', mode)
         form.add_field('file', audio_chunks(), filename=os.path.basename(upload_path))
         async with session.post(
-            f'{base_url}/v3/asr/transcribe',
+            f'{base_url}/v1/speech-to-text',
             headers={'Authorization': f'Bearer {api_key}'},
             data=form,
             ssl=AIOHTTP_CLIENT_SESSION_SSL,
@@ -1111,13 +1181,16 @@ async def _request_fonadalabs_transcript(base_url, api_key, language, upload_pat
 
 
 async def _transcribe_fonadalabs(request, file_path, filename, metadata, file_dir, id):
-    """Send a recorded utterance to FonadaLabs Kapture V3."""
+    """Send a recorded utterance to FonadaLabs Kapture 3.1."""
     api_key = await Config.get('audio.stt.fonadalabs.api_key')
     base_url = (await Config.get('audio.stt.fonadalabs.api_base_url') or 'https://api.fonada.ai').rstrip('/')
     language = (metadata or {}).get('language') or await Config.get('audio.stt.fonadalabs.language') or 'en'
     language = language.lower().split('-')[0]
+    mode = await Config.get('audio.stt.fonadalabs.mode') or 'native'
+    if mode not in {'native', 'codemix'} or (mode == 'codemix' and language not in {'auto', 'hi', 'ta', 'te'}):
+        raise HTTPException(status_code=400, detail='FonadaLabs code-mix supports auto, Hindi, Tamil, or Telugu.')
     if language not in FONADALABS_LANGUAGES:
-        raise HTTPException(status_code=400, detail=f'FonadaLabs Kapture V3 does not support language: {language}')
+        raise HTTPException(status_code=400, detail=f'FonadaLabs Kapture 3.1 does not support language: {language}')
     if not api_key:
         raise HTTPException(status_code=400, detail='Configure the FonadaLabs API key before transcription.')
 
@@ -1127,16 +1200,16 @@ async def _transcribe_fonadalabs(request, file_path, filename, metadata, file_di
         if file_path.rsplit('.', 1)[-1].lower() not in FONADALABS_FORMATS:
             upload_path = await asyncio.to_thread(convert_audio_to_mp3, file_path)
             if not upload_path:
-                raise HTTPException(status_code=400, detail='Could not convert audio to a Kapture V3 supported format.')
-        if os.path.getsize(upload_path) > 25 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail='FonadaLabs Kapture V3 accepts audio files up to 25 MB.')
+                raise HTTPException(
+                    status_code=400, detail='Could not convert audio to a Kapture 3.1 supported format.'
+                )
 
         async def audio_chunks():
             async with aiofiles.open(upload_path, 'rb') as audio_file:
                 while chunk := await audio_file.read(AIOHTTP_FILE_STREAM_CHUNK_SIZE):
                     yield chunk
 
-        body = await _request_fonadalabs_transcript(base_url, api_key, language, upload_path, audio_chunks)
+        body = await _request_fonadalabs_transcript(base_url, api_key, language, mode, upload_path, audio_chunks)
         if not isinstance(body, dict) or not isinstance(body.get('text'), str):
             raise HTTPException(status_code=502, detail='FonadaLabs returned no transcript.')
         data = {'text': body['text'].strip()}
@@ -1825,6 +1898,9 @@ async def get_available_models(request: Request) -> list[dict]:
     elif engine == 'mistral':
         available_models = [{'id': 'voxtral-mini-tts-2603'}]
 
+    elif engine == 'fonadalabs':
+        available_models = [{'id': 'klone_v3_flash', 'name': 'Klone V3 Flash'}]
+
     return available_models
 
 
@@ -1909,6 +1985,25 @@ async def get_available_voices(request) -> dict:
                 return {v['ShortName']: f'{v["DisplayName"]} ({v["ShortName"]})' for v in voices}
         except Exception as e:
             log.error(f'Error fetching Azure voices: {e}')
+            return {}
+
+    if engine == 'fonadalabs':
+        base_url = (await Config.get('audio.tts.fonadalabs.api_base_url') or 'https://api.fonada.ai').rstrip('/')
+        language = (await Config.get('audio.tts.fonadalabs.language') or 'en').lower().split('-')[0]
+        try:
+            session = await get_session()
+            async with session.get(
+                f'{base_url}/supported-voices', ssl=AIOHTTP_CLIENT_SESSION_SSL, timeout=_timeout
+            ) as resp:
+                resp.raise_for_status()
+                catalog = await resp.json()
+            tts = catalog.get('tts_languages') or {}
+            voices_by_language = tts.get('fonadalabs_klone_v3_flash') or {}
+            entry = voices_by_language.get(language) or {}
+            voices = entry.get('voices') or {}
+            return {str(share_id): str(name) for share_id, name in voices.items()}
+        except (aiohttp.ClientError, ValueError, TypeError, AttributeError) as exc:
+            log.warning('Could not fetch FonadaLabs voices: %s', type(exc).__name__)
             return {}
 
     if engine == 'mistral':

@@ -216,6 +216,7 @@
 						{#if $config?.audio?.stt?.engine === 'fonadalabs'}
 							<SettingsSelect id={`${labelId}-control`} bind:value={STTLanguage}>
 								<option value="">Default</option>
+								<option value="auto">Detect automatically</option>
 								<option value="en">English</option><option value="bn">Bengali</option><option
 									value="gu">Gujarati</option
 								><option value="hi">Hindi</option><option value="kn">Kannada</option><option
