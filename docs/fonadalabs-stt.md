@@ -1,4 +1,8 @@
-# FonadaLabs Kapture 3.1 speech to text
+# FonadaLabs speech to text and text to speech
+
+This fork supports Kapture 3.1 for transcription and Klone V3 Flash for generated speech. Configure each service independently in **Admin Settings → Audio**. The integration is available on this fork's `feat/fonadalabs` branch; the standard Open WebUI release does not include it.
+
+## Speech to text
 
 Open WebUI can use FonadaLabs Kapture 3.1 to transcribe dictated chat prompts and voice notes. Open WebUI branding and the rest of its audio settings remain unchanged.
 
@@ -22,7 +26,11 @@ With FonadaLabs selected, audio/video uploads in the chat composer are transcrib
 
 ## Text to speech
 
-Select **FonadaLabs Klone V3 Flash** under **Admin Settings → Audio → Text to Speech**. Enter the API key, select a language, and choose a Voice Arena voice using its eight-character share ID. The provider sends multipart form fields to `POST /v1/text-to-speech` with `model=klone_v3_flash`, `share_id`, `language`, `text`, and `output_audio_codec=mp3`. Open WebUI returns browser-playable MP3 and caches completed speech. This integration uses the one-shot API; playback begins after generation completes.
+Select **FonadaLabs Klone V3 Flash** under **Admin Settings → Audio → Text to Speech**. Enter the API key and select the speech language. Choose a Voice Arena voice from the list, or enter its eight-character share ID in the voice field. The share ID must belong to a voice that supports the selected language. Save the settings, then use the speaker button on an assistant message to play the generated reply. Users can also turn on automatic response playback in their personal audio settings.
+
+Klone V3 Flash supports Bengali (`bn`), English (`en`), Gujarati (`gu`), Hindi (`hi`), Kannada (`kn`), Malayalam (`ml`), Marathi (`mr`), Odia (`or`), Punjabi (`pa`), Tamil (`ta`), Telugu (`te`), and Urdu (`ur`). The voice list comes from FonadaLabs' public catalog; entering a share ID manually works if the catalog is unavailable.
+
+The provider sends multipart form fields to `POST /v1/text-to-speech` with `model=klone_v3_flash`, `share_id`, `language`, `text`, and `output_audio_codec=mp3`. Open WebUI returns browser-playable MP3 and caches completed speech. This integration uses the one-shot API; playback begins after generation completes. It does not stream audio chunks or use the FonadaLabs WebSocket endpoint.
 
 Environment configuration: `AUDIO_TTS_ENGINE=fonadalabs`, `AUDIO_TTS_FONADALABS_API_KEY`, `AUDIO_TTS_FONADALABS_LANGUAGE`, and `AUDIO_TTS_VOICE`. Optionally set `AUDIO_TTS_FONADALABS_API_BASE_URL`.
 
@@ -34,7 +42,8 @@ Environment configuration: `AUDIO_TTS_ENGINE=fonadalabs`, `AUDIO_TTS_FONADALABS_
 4. Repeat with a recording longer than 60 seconds. Check that the final spoken words are included; backend logs identify each processed chunk.
 5. Attach an audio file and a video with an audio track in chat. Wait for transcription, inspect the transcript preview, and ask the chat model to summarize it. Verify the answer refers to the recording.
 6. Check that a failed transcription stays visible in the composer, blocks sending, and can be retried or removed. Confirm an ordinary text-only chat still works.
-7. Select Klone V3 Flash, configure a share ID for the selected language, and play an assistant reply. Confirm the MP3 plays and that an invalid share ID gives a visible error.
+7. Select Klone V3 Flash, configure a share ID for the selected language, save, and play an assistant reply with its speaker button. Confirm the MP3 plays, replaying the same text works from cache, and an invalid share ID gives a visible error.
+8. Change the TTS language and select a matching voice. Confirm the previous language's voice is cleared and the new voice speaks in the selected language.
 
 ## Contribution scope
 

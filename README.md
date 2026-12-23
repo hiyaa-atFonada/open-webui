@@ -39,6 +39,8 @@
 
 [Explore Open WebUI →](https://docs.openwebui.com/)
 
+This fork's FonadaLabs Kapture 3.1 transcription and Klone V3 Flash speech setup is documented in the [FonadaLabs audio guide](docs/fonadalabs-stt.md).
+
 ### Installation
 
 #### Python
