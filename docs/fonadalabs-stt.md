@@ -28,7 +28,7 @@ With FonadaLabs selected, audio/video uploads in the chat composer are transcrib
 
 Select **FonadaLabs Klone V3 Flash** under **Admin Settings → Audio → Text to Speech**. Enter the API key and select the speech language. Choose a Voice Arena voice from the list, or enter its eight-character share ID in the voice field. The share ID must belong to a voice that supports the selected language. Save the settings, then use the speaker button on an assistant message to play the generated reply. Users can also turn on automatic response playback in their personal audio settings.
 
-Klone V3 Flash supports Bengali (`bn`), English (`en`), Gujarati (`gu`), Hindi (`hi`), Kannada (`kn`), Malayalam (`ml`), Marathi (`mr`), Odia (`or`), Punjabi (`pa`), Tamil (`ta`), Telugu (`te`), and Urdu (`ur`). The voice list comes from FonadaLabs' public catalog; entering a share ID manually works if the catalog is unavailable.
+Klone V3 Flash supports Bengali (`bn`), English (`en`), Gujarati (`gu`), Hindi (`hi`), Kannada (`kn`), Malayalam (`ml`), Marathi (`mr`), Odia (`or`), Punjabi (`pa`), Tamil (`ta`), Telugu (`te`), and Urdu (`ur`). The voice list shows all voices FonadaLabs returns for the selected language; entering a share ID manually works if the catalog is unavailable.
 
 The provider sends multipart form fields to `POST /v1/text-to-speech` with `model=klone_v3_flash`, `share_id`, `language`, `text`, and `output_audio_codec=mp3`. Open WebUI returns browser-playable MP3 and caches completed speech. This integration uses the one-shot API; playback begins after generation completes. It does not stream audio chunks or use the FonadaLabs WebSocket endpoint.
 

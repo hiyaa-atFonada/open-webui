@@ -1188,6 +1188,7 @@
 						<TTSVoiceInput
 							bind:value={TTS_VOICE}
 							voices={providerVoices}
+							limit={TTS_ENGINE === 'fonadalabs' ? null : 8}
 							placeholder={$i18n.t('Select a voice')}
 							className={inputClass}
 						/>
