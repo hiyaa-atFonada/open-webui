@@ -17,18 +17,20 @@ import qrcode.image.svg
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from open_webui.env import WEBUI_AUTH, WEBUI_SECRET_KEY
 from open_webui.internal.db import get_async_db
 from open_webui.models.auths import Auth, AuthModel, Auths, MfaChallenge, MfaData, MfaLimit, MfaResetTicket
 from open_webui.models.config import Config
 from open_webui.models.users import Users
+from open_webui.utils.rate_limit import RateLimiter
 from pydantic import BaseModel, StrictBool, ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 
 CHALLENGE_SECONDS = 300
 LIMIT_SECONDS = 900
+password_limiter = RateLimiter(limit=10, window=LIMIT_SECONDS)
 MFA_CONFIG_KEYS = {
     'ENABLE_MFA': 'auth.mfa.enable',
     'MFA_ALLOW_OAUTH_BYPASS': 'auth.mfa.allow_oauth_bypass',
@@ -125,7 +127,7 @@ async def get_auth(user_id: str) -> AuthModel:
         auth = await Auths.get_auth_by_id(user_id)
     except (SQLAlchemyError, ValidationError):
         raise HTTPException(503, 'Authentication is temporarily unavailable.') from None
-    if auth is None or not auth.active:
+    if auth is None:
         raise HTTPException(401, 'Invalid authentication request.')
     return auth
 
@@ -165,6 +167,31 @@ async def limit_account(user_id: str, kind: str, *, expected_stamp=None, check_s
             if error.status_code != 409:
                 raise
     raise HTTPException(409, 'Authentication is busy. Please try again.')
+
+
+async def limit_password(request: Request, email: str, kind: str = 'password') -> bool:
+    """Count a password attempt, True when the stored limit refuses it."""
+    if not (await get_mfa_config()).ENABLE_MFA:
+        return False
+    user = await Users.get_user_by_email(email)
+    redis = request.app.state.redis
+    key = f'mfa:{kind}:{email}'
+    # Refused attempts don't extend the wait
+    if not await password_limiter.remaining(redis, key) or await password_limiter.is_limited(redis, key):
+        await record_mfa_event('auth.mfa.throttled', user.id if user else None)
+        raise HTTPException(
+            429,
+            'Too many attempts. Please try again later.',
+            headers={'Retry-After': str(password_limiter.window + password_limiter.bucket_size)},
+        )
+    if user:
+        try:
+            await limit_account(user.id, kind)
+        except HTTPException as error:
+            if error.status_code == 503:
+                raise
+            return True
+    return False
 
 
 def new_challenge(auth: AuthModel, kind: str, auth_method: str, auth_time: int, **context) -> tuple[str, MfaChallenge]:
@@ -326,8 +353,9 @@ async def verify_mfa_challenge(token: str, code: str, recovery: bool, *, request
 
 
 async def manage_mfa(user_id: str, claims: dict, code: str, recovery: bool, *, replace: bool, request=None):
-    if int(time.time()) - claims.get('auth_time', 0) > CHALLENGE_SECONDS:
-        raise HTTPException(403, 'reauthentication_required')
+    from open_webui.utils.auth import require_recent_auth
+
+    auth_time = await require_recent_auth(request)
     if not (await get_mfa_config()).ENABLE_MFA:
         raise HTTPException(403, 'MFA is disabled.')
     auth = await limit_account(user_id, 'factor', expected_stamp=claims.get('session_stamp'), check_stamp=True)
@@ -338,7 +366,7 @@ async def manage_mfa(user_id: str, claims: dict, code: str, recovery: bool, *, r
         await record_mfa_event('auth.mfa.failed', user_id, request=request)
         raise
     if replace:
-        token, challenge = new_challenge(auth, 'replace', claims['auth_method'], claims['auth_time'])
+        token, challenge = new_challenge(auth, 'replace', claims['auth_method'], auth_time)
         mfa.manage_challenge = challenge
         await save_mfa(auth, mfa)
         if recovery:
@@ -380,6 +408,8 @@ async def reset_mfa(email: str, reason: str) -> str:
     user = await Users.get_user_by_email(email.strip().lower())
     if user is None:
         raise ValueError('User not found.')
+    if user.archived_at:
+        raise ValueError('User is archived.')
     if not reason.strip():
         raise ValueError('A nonempty reason is required.')
     await record_mfa_event('auth.mfa.reset_requested', user.id, reason=reason)

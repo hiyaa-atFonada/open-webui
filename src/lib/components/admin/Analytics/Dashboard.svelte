@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { onMount, getContext } from 'svelte';
 	import dayjs from 'dayjs';
 	import { models, config } from '$lib/stores';
@@ -187,17 +188,17 @@
 		try {
 			const { start, end } = getDateRange(selectedPeriod);
 			if (analyticsView === 'sessions') {
-				const result = await getModelAnalytics(localStorage.token, start, end, selectedGroupId);
+				const result = await getModelAnalytics(getAccessToken(), start, end, selectedGroupId);
 				if (!result) throw new Error('Incomplete analytics response');
 				if (id === loadId) modelStats = result.models ?? [];
 				return;
 			}
 			const [summaryRes, modelsRes, usersRes, dailyRes, tokensRes] = await Promise.all([
-				getSummary(localStorage.token, start, end, selectedGroupId),
-				getModelAnalytics(localStorage.token, start, end, selectedGroupId),
-				getUserAnalytics(localStorage.token, start, end, 50, selectedGroupId, selectedMetric),
+				getSummary(getAccessToken(), start, end, selectedGroupId),
+				getModelAnalytics(getAccessToken(), start, end, selectedGroupId),
+				getUserAnalytics(getAccessToken(), start, end, 50, selectedGroupId, selectedMetric),
 				getDailyStats(
-					localStorage.token,
+					getAccessToken(),
 					start,
 					end,
 					granularity,
@@ -205,7 +206,7 @@
 					selectedMetric,
 					comparing
 				),
-				getTokenUsage(localStorage.token, start, end, selectedGroupId)
+				getTokenUsage(getAccessToken(), start, end, selectedGroupId)
 			]);
 
 			if (id !== loadId) return;
@@ -266,7 +267,7 @@
 		mounted = true;
 		// Load groups for filter
 		try {
-			const res = await getGroups(localStorage.token);
+			const res = await getGroups(getAccessToken());
 			groups = res ?? [];
 		} catch (e) {
 			console.error('Failed to load groups:', e);
@@ -347,6 +348,10 @@
 	}
 </script>
 
+<div class="sr-only" aria-live="polite" aria-atomic="true">
+	{validRange && loadError ? $i18n.t('Unable to load analytics. Please try again.') : ''}
+</div>
+
 <div class="flex flex-wrap items-center justify-between mb-1 gap-x-4 gap-y-2">
 	<h2 class="text-sm font-normal text-base-900 dark:text-base-0 shrink-0">
 		<slot name="title">{$i18n.t('Analytics')}</slot>
@@ -393,7 +398,7 @@
 	</div>
 </div>
 
-<div class="flex items-center gap-4 mb-2.5" aria-label={$i18n.t('Analytics view')}>
+<div class="flex items-center gap-4 mb-2.5" role="group" aria-label={$i18n.t('Analytics view')}>
 	<button
 		type="button"
 		class="analytics-tab"
@@ -449,7 +454,7 @@
 				<!-- Previous selector labels retained for i18n extraction: {$i18n.t('Chart metric')} -->
 				<!-- {$i18n.t('10-Minute Messages')} {$i18n.t('Hourly Messages')} {$i18n.t('Daily Messages')} -->
 				<!-- {$i18n.t('10-Minute Tokens')} {$i18n.t('Hourly Tokens')} {$i18n.t('Daily Tokens')} -->
-				<div class="flex items-center gap-3" aria-label={$i18n.t('Usage metric')}>
+				<div class="flex items-center gap-3" role="group" aria-label={$i18n.t('Usage metric')}>
 					{#each [{ key: 'tokens', label: $i18n.t('Tokens') }, { key: 'messages', label: $i18n.t('Messages') }] as metric}
 						<button
 							type="button"
@@ -475,7 +480,7 @@
 							on:click={() => (compare = !compare)}>{$i18n.t('Compare')}</button
 						>
 					{/if}
-					<div class="flex items-center gap-3" aria-label={$i18n.t('Chart view')}>
+					<div class="flex items-center gap-3" role="group" aria-label={$i18n.t('Chart view')}>
 						{#each [{ key: 'volume', label: $i18n.t('Volume') }, { key: 'activity', label: $i18n.t('Activity') }] as view}
 							<button
 								type="button"
@@ -527,7 +532,7 @@
 			{$i18n.t('Choose a valid start and end date.')}
 		</div>
 	{:else if loadError}
-		<div role="alert" class="my-10 text-center text-xs text-base-500 dark:text-base-400">
+		<div class="my-10 text-center text-xs text-base-500 dark:text-base-400">
 			{$i18n.t('Unable to load analytics. Please try again.')}
 			<button class="ms-2 underline underline-offset-2" on:click={loadDashboard}
 				>{$i18n.t('Retry')}</button

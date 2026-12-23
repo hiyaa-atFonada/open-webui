@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext } from 'svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
@@ -31,7 +32,7 @@
 		results = [];
 		items = [];
 		try {
-			const previewItems = await importSkillBundles(localStorage.token, previewFiles);
+			const previewItems = await importSkillBundles(getAccessToken(), previewFiles);
 			if (files !== previewFiles) return;
 			items = previewItems.map((item: any) => ({
 				...item,
@@ -51,7 +52,7 @@
 		loading = true;
 		try {
 			const importResults: any[] = await importSkillBundles(
-				localStorage.token,
+				getAccessToken(),
 				importFiles,
 				items.map(({ action, id, name, expected_version_id }) => ({
 					action,
@@ -86,6 +87,8 @@
 	className="rounded-2xl bg-base-0 dark:bg-base-900"
 >
 	<div class="flex max-h-[calc(100dvh-3rem)] flex-col text-base-900 dark:text-base-100">
+		<div class="sr-only" aria-live="polite" aria-atomic="true">{loading ? '' : error}</div>
+
 		<div class="flex shrink-0 items-center justify-between gap-3 px-4 pt-3 pb-2">
 			<h2 class="text-sm font-medium">{$i18n.t('Import skills')}</h2>
 			<button
@@ -113,7 +116,7 @@
 				</div>
 			{:else if error}
 				<div class="py-6 text-center">
-					<p class="text-xs text-red-600 dark:text-red-400" role="alert">{error}</p>
+					<p class="text-xs text-red-600 dark:text-red-400">{error}</p>
 					<button
 						type="button"
 						class="mt-3 rounded-lg px-2.5 py-1.5 text-xs transition hover:bg-base-100 dark:hover:bg-base-800"

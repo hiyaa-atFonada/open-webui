@@ -10,7 +10,6 @@ from urllib.parse import quote, urlparse
 
 import aiofiles
 import aiohttp
-from aiocache import cached
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import (
     FileResponse,
@@ -40,10 +39,17 @@ from open_webui.models.models import Models
 from open_webui.utils.tether import RelayClient, get_tether_connections
 from open_webui.models.users import UserModel
 from open_webui.socket.utils import RedisDict
-from open_webui.utils.access_control import check_model_access, has_connection_access, has_permission
-from open_webui.utils.anthropic import ANTHROPIC_VERSION, get_anthropic_models, is_anthropic_url
+from open_webui.utils.access_control import (
+    check_model_access,
+    get_model_info,
+    has_connection_access,
+    has_permission,
+    resolve_model_id,
+)
+from open_webui.utils.anthropic import ANTHROPIC_VERSION, get_anthropic_models, is_anthropic_url, strip_cache_control
 from open_webui.utils.audit import set_audit_model
 from open_webui.utils.auth import get_admin_user, get_verified_user
+from open_webui.utils.cache import cached
 from open_webui.utils.headers import bearer_auth_header, get_headers_and_cookies, include_user_info_headers
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.misc import convert_logit_bias_input_to_json, get_provider_function, merge_tool_call_batches
@@ -421,7 +427,7 @@ async def get_anthropic_request_target(request: Request, form_data: dict, user: 
 
     payload = {**form_data}
     model_id = requested_model
-    model_info = await Models.get_model_by_id(model_id)
+    model_info = await get_model_info(request, model_id)
     await check_model_access(user, model_info, BYPASS_MODEL_ACCESS_CONTROL)
 
     if model_info and model_info.base_model_id:
@@ -569,7 +575,9 @@ async def speech(request: Request, user=Depends(get_verified_user)):
 
     idx = None
     try:
-        _, api_base_urls, _, _ = await get_openai_runtime_config()
+        enable_openai_api, api_base_urls, _, _ = await get_openai_runtime_config()
+        if not enable_openai_api:
+            raise HTTPException(status_code=503, detail='OpenAI API is disabled')
         idx = api_base_urls.index('https://api.openai.com/v1')
 
         body = await request.body()
@@ -585,6 +593,8 @@ async def speech(request: Request, user=Depends(get_verified_user)):
             return FileResponse(file_path)
 
         url, key, api_config = await get_openai_connection(idx)
+        if not api_config.get('enable', True):
+            raise HTTPException(status_code=503, detail='Connection is disabled')
 
         headers, cookies = await get_headers_and_cookies(request, url, key, api_config, user=user)
 
@@ -670,7 +680,6 @@ async def get_all_models_responses(request: Request, user: UserModel) -> list:
                                 'id': model_id,
                                 'name': model_id,
                                 'owned_by': 'openai',
-                                'openai': {'id': model_id},
                                 'urlIdx': idx,
                             }
                             for model_id in model_ids
@@ -727,7 +736,11 @@ async def get_all_models_responses(request: Request, user: UserModel) -> list:
 async def get_filtered_models(models, user, db=None):
     # Filter models based on user access control
     model_ids = [model['id'] for model in models.get('data', [])]
-    model_infos = {model_info.id: model_info for model_info in await Models.get_models_by_ids(model_ids, db=db)}
+    model_infos = {
+        model_info.id: model_info
+        for model_info in await Models.get_models_by_ids(model_ids, db=db)
+        if not model_info.base_model_id
+    }
     user_group_ids = {
         group.id for group in await Groups.get_groups_by_member_id(user.id, db=db, include_inherited=True)
     }
@@ -753,8 +766,6 @@ async def get_filtered_models(models, user, db=None):
 
 @cached(
     ttl=MODELS_CACHE_TTL,
-    # key_builder (not key) is the per-call hook in aiocache 0.12; `key=` is a
-    # static key, so a `key=lambda` collapsed every caller to one shared entry.
     key_builder=lambda _func, request, user=None: f'openai_all_models_{user.id}' if user else 'openai_all_models',
 )
 async def get_all_models(request: Request, user: UserModel) -> dict[str, list]:
@@ -800,7 +811,6 @@ async def get_all_models(request: Request, user: UserModel) -> dict[str, list]:
                             **model,
                             'name': model.get('name', model_id),
                             'owned_by': 'openai',
-                            'openai': model,
                             'connection_type': model.get('connection_type', 'external'),
                             'provider': provider,
                             'urlIdx': idx,
@@ -901,7 +911,7 @@ async def get_models(request: Request, url_idx: int | None = None, user=Depends(
             raise HTTPException(status_code=500, detail=error_detail)
 
     if user.role == 'user' and not BYPASS_MODEL_ACCESS_CONTROL:
-        models['data'] = await get_filtered_models(models, user)
+        models = {**models, 'data': await get_filtered_models(models, user)}
 
     return models
 
@@ -1273,41 +1283,51 @@ def convert_to_responses_payload(payload: dict) -> dict:
         if role == 'assistant' and msg.get('tool_calls'):
             # Add text content as message if present
             if content:
-                text = (
-                    content
-                    if isinstance(content, str)
-                    else '\n'.join(p.get('text', '') for p in content if p.get('type') == 'text')
-                )
-                if text.strip():
-                    input_items.append(
+                if isinstance(content, list):
+                    text_parts = [
                         {
-                            'type': 'message',
-                            'role': 'assistant',
-                            'content': [{'type': 'output_text', 'text': text}],
+                            'type': 'output_text',
+                            'text': part.get('text', ''),
+                            **({'cache_control': part['cache_control']} if part.get('cache_control') else {}),
                         }
-                    )
+                        for part in content
+                        if part.get('type') == 'text' and (part.get('text') or '').strip()
+                    ]
+                else:
+                    text_parts = [{'type': 'output_text', 'text': content}] if content.strip() else []
+                if text_parts:
+                    input_items.append({'type': 'message', 'role': 'assistant', 'content': text_parts})
             # Convert each tool_call to a function_call input item
             for tool_call in msg['tool_calls']:
                 func = tool_call.get('function', {})
-                input_items.append(
-                    {
-                        'type': 'function_call',
-                        'call_id': tool_call.get('id', ''),
-                        'name': func.get('name', ''),
-                        'arguments': func.get('arguments', '{}'),
-                    }
-                )
+                item = {
+                    'type': 'function_call',
+                    'call_id': tool_call.get('id', ''),
+                    'name': func.get('name', ''),
+                    'arguments': func.get('arguments', '{}'),
+                }
+                if tool_call.get('cache_control'):
+                    item['cache_control'] = tool_call['cache_control']
+                input_items.append(item)
+            if msg.get('cache_control') and not input_items[-1].get('cache_control'):
+                input_items[-1]['cache_control'] = msg['cache_control']
             continue
 
         # Handle tool result messages
         if role == 'tool':
-            input_items.append(
-                {
-                    'type': 'function_call_output',
-                    'call_id': msg.get('tool_call_id', ''),
-                    'output': msg.get('content', ''),
-                }
+            item = {
+                'type': 'function_call_output',
+                'call_id': msg.get('tool_call_id', ''),
+                'output': msg.get('content', ''),
+            }
+            cache_control = msg.get('cache_control') or (
+                next((part['cache_control'] for part in reversed(content) if part.get('cache_control')), None)
+                if isinstance(content, list)
+                else None
             )
+            if cache_control:
+                item['cache_control'] = cache_control
+            input_items.append(item)
             continue
 
         # Convert content format
@@ -1318,8 +1338,9 @@ def convert_to_responses_payload(payload: dict) -> dict:
         elif isinstance(content, list):
             content_parts = []
             for part in content:
+                cache_control = {'cache_control': part['cache_control']} if part.get('cache_control') else {}
                 if part.get('type') == 'text':
-                    content_parts.append({'type': text_type, 'text': part.get('text', '')})
+                    content_parts.append({'type': text_type, 'text': part.get('text', ''), **cache_control})
                 elif part.get('type') == 'image_url':
                     url_data = part.get('image_url', {})
                     if isinstance(url_data, dict):
@@ -1328,7 +1349,9 @@ def convert_to_responses_payload(payload: dict) -> dict:
                     else:
                         url = url_data if isinstance(url_data, str) else ''
                         detail = 'auto'
-                    content_parts.append({'type': 'input_image', 'image_url': url, 'detail': detail})
+                    content_parts.append({'type': 'input_image', 'image_url': url, 'detail': detail, **cache_control})
+                elif part.get('type') == 'input_audio':
+                    content_parts.append(part)
                 elif part.get('type') == 'file':
                     # OpenAI-compatible proxy path only. Open WebUI attachments are handled
                     # separately via metadata.files/RAG and must not be converted here.
@@ -1336,11 +1359,14 @@ def convert_to_responses_payload(payload: dict) -> dict:
                     if isinstance(file, dict):
                         file_part = {k: file[k] for k in ('file_id', 'file_data', 'filename') if k in file}
                         if 'file_id' in file_part or 'file_data' in file_part:
-                            content_parts.append({'type': 'input_file', **file_part})
+                            content_parts.append({'type': 'input_file', **file_part, **cache_control})
         else:
             content_parts = [{'type': text_type, 'text': str(content)}]
 
-        input_items.append({'type': 'message', 'role': role, 'content': content_parts})
+        item = {'type': 'message', 'role': role, 'content': content_parts}
+        if msg.get('cache_control'):
+            item['cache_control'] = msg['cache_control']
+        input_items.append(item)
 
     responses_payload = {**payload, 'input': input_items}
 
@@ -1383,6 +1409,8 @@ def convert_to_responses_payload(payload: dict) -> dict:
             if isinstance(tool, dict) and 'function' in tool:
                 func = tool['function']
                 converted_tool = {'type': tool.get('type', 'function')}
+                if tool.get('cache_control'):
+                    converted_tool['cache_control'] = tool['cache_control']
                 if isinstance(func, dict):
                     converted_tool['name'] = func.get('name', '')
                     if 'description' in func:
@@ -1444,6 +1472,7 @@ def convert_responses_result(response: dict) -> dict:
         'object': 'chat.completion',
         'created': response.get('created_at') or int(time.time()),
         'model': response.get('model', ''),
+        **({'error': response['error']} if response.get('error') else {}),
         'choices': [
             {
                 'index': 0,
@@ -1487,9 +1516,15 @@ async def generate_chat_completion(
 
     model_id = form_data.get('model')
     set_audit_model(model_id)
-    model_info = await Models.get_model_by_id(model_id)
     # The user's own connection, reached through their Tether. Only they can resolve it.
-    tether_model = None if model_info else await get_tether_model(request, user, model_id)
+    tether_model = await get_tether_model(request, user, model_id)
+    if tether_model is not None and not request.app.state.MODELS:
+        from open_webui.utils.models import get_all_models as get_all_app_models
+
+        await get_all_app_models(request, user=user)
+        if request.app.state.MODELS.get(model_id) is not None:
+            tether_model = None
+    model_info = None if tether_model is not None else await get_model_info(request, model_id)
 
     # Check model info and override the payload
     if model_info:
@@ -1586,7 +1621,13 @@ async def generate_chat_completion(
         payload['continue_final_message'] = True
         payload['add_generation_prompt'] = False
 
-    if api_config.get('azure') or api_config.get('provider') == 'azure':
+    is_azure = api_config.get('azure') or api_config.get('provider') == 'azure'
+
+    # OpenAI caches prompts on its own and rejects prompt-cache markers
+    if is_azure or 'api.openai.com' in url:
+        strip_cache_control(payload)
+
+    if is_azure:
         # Only set api-key header if not using Azure Entra ID authentication
         auth_type = api_config.get('auth_type', 'bearer')
         if auth_type not in ('azure_ad', 'microsoft_entra_id'):
@@ -1761,18 +1802,25 @@ async def embeddings(request: Request, form_data: dict, user):
     Returns:
         dict: OpenAI-compatible embeddings response.
     """
-    idx = 0
     # Find correct backend url/key based on model
     model_id = form_data.get('model')
-    # Check if model is already in app state cache to avoid expensive get_all_models() call
-    models = request.app.state.OPENAI_MODELS
-    if not models or model_id not in models:
-        await get_all_models(request, user=user)
+    tether_model = await get_tether_model(request, user, model_id)
+    relay = None
+    if tether_model is not None:
+        url, key, api_config = tether_model['base_url'], '', {}
+        relay = RelayClient(user.id, tether_model['service'])
+    else:
+        model_id = form_data['model'] = await resolve_model_id(request, user, model_id)
+        # Check if model is already in app state cache to avoid expensive get_all_models() call
         models = request.app.state.OPENAI_MODELS
-    if model_id in models:
+        if not models or model_id not in models:
+            await get_all_models(request, user=user)
+            models = request.app.state.OPENAI_MODELS
+        if model_id not in models:
+            raise HTTPException(status_code=404, detail=ERROR_MESSAGES.MODEL_NOT_FOUND(model_id))
         idx = models[model_id]['urlIdx']
 
-    url, key, api_config = await get_openai_connection(idx)
+        url, key, api_config = await get_openai_connection(idx)
 
     form_data['model'] = strip_provider_model_prefix(form_data['model'], api_config.get('prefix_id'))
     # Prepare payload/body
@@ -1805,7 +1853,7 @@ async def embeddings(request: Request, form_data: dict, user):
     requested_model = form_data.get('model')
 
     try:
-        session = await get_session()
+        session = relay or await get_session()
         r = await session.request(
             method='POST',
             url=embeddings_url,
@@ -1819,7 +1867,7 @@ async def embeddings(request: Request, form_data: dict, user):
         if 'text/event-stream' in r.headers.get('Content-Type', ''):
             streaming = True
             return StreamingResponse(
-                stream_wrapper(r, passthrough=True),
+                stream_wrapper(r, relay, passthrough=True),
                 status_code=r.status,
                 headers=_clean_proxy_headers(r.headers),
             )
@@ -1855,7 +1903,7 @@ async def embeddings(request: Request, form_data: dict, user):
         )
     finally:
         if not streaming:
-            await cleanup_response(r)
+            await cleanup_response(r, relay)
 
 
 class ResponsesForm(BaseModel):
@@ -1891,20 +1939,19 @@ async def responses(
     payload = form_data.model_dump(exclude_none=True)
     is_streaming_request = bool(payload.get('stream', False))
 
-    idx = 0
     model_id = form_data.model
     set_audit_model(model_id)
 
     # Enforce per-model access control
-    await check_model_access(user, await Models.get_model_by_id(model_id), BYPASS_MODEL_ACCESS_CONTROL)
+    model_id = payload['model'] = await resolve_model_id(request, user, model_id)
 
-    if model_id:
+    models = request.app.state.OPENAI_MODELS
+    if not models or model_id not in models:
+        await get_all_models(request, user=user)
         models = request.app.state.OPENAI_MODELS
-        if not models or model_id not in models:
-            await get_all_models(request, user=user)
-            models = request.app.state.OPENAI_MODELS
-        if model_id in models:
-            idx = models[model_id]['urlIdx']
+    if model_id not in models:
+        raise HTTPException(status_code=404, detail=ERROR_MESSAGES.MODEL_NOT_FOUND(model_id))
+    idx = models[model_id]['urlIdx']
 
     url, key, api_config = await get_openai_connection(idx)
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import dayjs from 'dayjs';
@@ -47,11 +48,11 @@
 		if (isTemporaryChatId(id)) return { name: $i18n.t('Temporary chat'), href: null };
 		if (isFolderSessionId(id)) {
 			const folderId = folderIdOf(id);
-			const folder = await getFolderById(localStorage.token, folderId).catch(() => null);
+			const folder = await getFolderById(getAccessToken(), folderId).catch(() => null);
 			return { name: folder?.name ?? $i18n.t('Folder'), href: `/folders/${folderId}` };
 		}
 		if (isSavedChatId(id)) {
-			const chat = await getChatById(localStorage.token, id).catch(() => null);
+			const chat = await getChatById(getAccessToken(), id).catch(() => null);
 			return chat
 				? { name: chat.title || $i18n.t('Untitled'), href: `/c/${id}` }
 				: { name: $i18n.t('Deleted chat'), href: null };
@@ -107,6 +108,10 @@
 	aria-label={$i18n.t('Sessions on {{name}}', { name: label })}
 	class="flex h-full flex-col text-xs text-base-600 dark:text-base-400"
 >
+	<div class="sr-only" aria-live="polite" aria-atomic="true">
+		{#if error}{$i18n.t('Sessions unavailable')} · {error}{/if}
+	</div>
+
 	<div class="flex items-center gap-2 px-4 pb-1">
 		<div class="flex min-w-0 flex-1 items-center gap-1.5 text-base-500">
 			<span class="min-w-0 truncate"
@@ -136,11 +141,11 @@
 			on:click={refresh}
 			class="flex size-6 shrink-0 items-center justify-center rounded-lg text-base-500 transition hover:text-base-700 dark:text-base-400 dark:hover:text-base-200 disabled:opacity-50"
 		>
-			<Icon name="refresh" size={12} />
+			<Icon name="refresh" class="size-3" />
 		</button>
 	</div>
 	<div class="flex flex-1 flex-col px-2 pb-3">
-		{#if error}<div role="alert" class="px-2 py-1.5 break-words">
+		{#if error}<div class="px-2 py-1.5 break-words">
 				{$i18n.t('Sessions unavailable')}
 				<span class="text-base-500">· {error}</span>
 			</div>{/if}
@@ -150,7 +155,7 @@
 			<div
 				class="flex flex-1 flex-col items-center justify-center gap-1 px-4 pb-10 text-center text-base-500"
 			>
-				<Icon name="terminal" size={18} />
+				<Icon name="terminal" class="size-4.5" />
 				<div class="mt-1 text-sm text-base-700 dark:text-base-300">
 					{$i18n.t('Nothing running')}
 				</div>
@@ -177,7 +182,7 @@
 							<span class="shrink-0 text-base-500"
 								><Icon
 									name={terminalIconName((session.command ?? '').trim().split(/\s+/)[0])}
-									size={14}
+									class="size-3.5"
 								/></span
 							>
 							<span

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext } from 'svelte';
 	import { getGroupMembers } from '$lib/apis/groups';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
@@ -12,10 +13,14 @@
 	export let membership = 'inherited';
 	let query = '';
 	let page = 1;
-	$: members = getGroupMembers(localStorage.token, groupId, 'inherited', query, page);
+	$: members = getGroupMembers(getAccessToken(), groupId, 'inherited', query, page);
 </script>
 
 <div class="flex h-full min-h-0 w-full min-w-0 flex-col">
+	<div class="sr-only" aria-live="polite" aria-atomic="true">
+		{#await members catch error}{String(error)}{/await}
+	</div>
+
 	<!-- The Users tab's toolbar. -->
 	<div class="flex h-8 w-full shrink-0 items-center gap-2">
 		<div class="flex min-w-0 flex-1 items-center">
@@ -75,6 +80,11 @@
 									class="min-w-0 shrink truncate text-[0.8125rem] leading-5 text-base-800 dark:text-base-200"
 									>{member.name}</span
 								>
+								{#if member.archived_at}
+									<span class="shrink-0 text-[0.6875rem] leading-5 text-base-500 dark:text-base-400"
+										>{$i18n.t('Archived')}</span
+									>
+								{/if}
 								<span
 									class="min-w-0 flex-1 truncate text-[0.6875rem] leading-5 text-base-400 dark:text-base-500"
 									>{member.email}</span
@@ -106,6 +116,6 @@
 			</div>
 		{/if}
 	{:catch error}
-		<p role="alert" class="py-4 text-center text-xs text-red-500">{String(error)}</p>
+		<p class="py-4 text-center text-xs text-red-500">{String(error)}</p>
 	{/await}
 </div>

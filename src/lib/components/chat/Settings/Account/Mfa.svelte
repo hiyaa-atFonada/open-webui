@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken, clearAccessToken } from '$lib/stores/session';
 	import UserSettingRow from '../UserSettingRow.svelte';
 	import UserSettingSection from '../UserSettingSection.svelte';
 	import { onMount, getContext } from 'svelte';
@@ -18,26 +19,26 @@
 		'text-xs text-base-500 transition-colors hover:text-base-700 disabled:opacity-40 dark:text-base-500 dark:hover:text-base-200';
 	onMount(async () => {
 		try {
-			status = await mfaRequest('status', undefined, localStorage.token);
+			status = await mfaRequest('status', undefined, getAccessToken());
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		}
 	});
 	const signIn = () => {
-		localStorage.removeItem('token');
+		clearAccessToken();
 		window.location.href = '/auth?state=logout&form=signin';
 	};
 	const manage = async (replace: boolean) => {
 		if (busy) return;
 		if (!replace) {
-			showMfaManagement({ code, recovery, token: localStorage.token });
+			showMfaManagement({ code, recovery, token: getAccessToken() });
 			code = '';
 			return;
 		}
 		busy = true;
 		error = '';
 		try {
-			const response = await mfaRequest('replace', { code, recovery }, localStorage.token);
+			const response = await mfaRequest('replace', { code, recovery }, getAccessToken());
 			code = '';
 			showMfaManagement({ challenge: response });
 		} catch (e) {
@@ -53,6 +54,8 @@
 	};
 </script>
 
+<div class="sr-only" aria-live="polite" aria-atomic="true">{error}</div>
+
 {#if status?.required || error}
 	<UserSettingSection title={$i18n.t('Multi-factor authentication')}>
 		<div class="space-y-2.5 text-xs">
@@ -67,6 +70,7 @@
 							id={`${labelId}-control`}
 							type="button"
 							class={actionButtonClass}
+							aria-expanded={show}
 							on:click={() => {
 								show = !show;
 							}}>{show ? $i18n.t('Hide') : $i18n.t('Manage')}</button
@@ -119,7 +123,7 @@
 					</div>
 				{/if}
 			{/if}
-			{#if error}<p role="alert" class="text-[0.6875rem] text-red-500">{error}</p>{/if}
+			{#if error}<p class="text-[0.6875rem] text-red-500">{error}</p>{/if}
 			{#if reauthenticate}<button type="button" class={actionButtonClass} on:click={signIn}
 					>{$i18n.t('Sign in again')}</button
 				>{/if}

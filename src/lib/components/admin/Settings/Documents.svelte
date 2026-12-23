@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { config, socket } from '$lib/stores';
 	import { getBackendConfig } from '$lib/apis';
 	import { toast } from 'svelte-sonner';
@@ -38,6 +39,7 @@
 	import AdminSettingRow from './AdminSettingRow.svelte';
 	import AdminSettingSection from './AdminSettingSection.svelte';
 	import AdminSettingSaveButton from './AdminSettingSaveButton.svelte';
+	import VectorCollectionsModal from './Documents/VectorCollectionsModal.svelte';
 	import { getChangedKeys } from '$lib/utils';
 
 	const i18n: any = getContext('i18n');
@@ -48,6 +50,7 @@
 	let showResetConfirm = false;
 	let showResetUploadDirConfirm = false;
 	let showReindexConfirm = false;
+	let showVectorCollections = false;
 	// The running reindex, as its last progress event reported it.
 	let reindex: { stage: string | null; done: number; total: number; failed: number } | null = null;
 	let showEmbeddingAdvanced = false;
@@ -156,6 +159,7 @@
 			'settings.admin.documents.bypassEmbeddingAndRetrieval.label'
 		),
 		TEXT_SPLITTER: $i18n.t('settings.admin.documents.textSplitter.label'),
+		TIKTOKEN_ENCODING_NAME: $i18n.t('settings.admin.documents.tiktokenEncoding.label'),
 		RAG_TOKENIZER_MODEL: $i18n.t('settings.admin.documents.tokenizerModel.label'),
 		ENABLE_MARKDOWN_HEADER_TEXT_SPLITTER: $i18n.t(
 			'settings.admin.documents.markdownHeaderTextSplitter.label'
@@ -193,6 +197,9 @@
 		RAG_EXTERNAL_RERANKER_URL: $i18n.t('settings.admin.documents.ragExternalRerankerUrl.label'),
 		RAG_EXTERNAL_RERANKER_API_KEY: $i18n.t(
 			'settings.admin.documents.ragExternalRerankerApiKey.label'
+		),
+		RAG_EXTERNAL_RERANKER_TIMEOUT: $i18n.t(
+			'settings.admin.documents.ragExternalRerankerTimeout.label'
 		),
 		RAG_RERANKING_MODEL: $i18n.t('settings.admin.documents.rerankingModel.label'),
 		RAG_RERANKING_BATCH_SIZE: $i18n.t('settings.admin.documents.rerankingBatchSize.label'),
@@ -297,7 +304,7 @@
 			};
 		}
 
-		const res = await updateEmbeddingConfig(localStorage.token, payload).catch(async (error) => {
+		const res = await updateEmbeddingConfig(getAccessToken(), payload).catch(async (error) => {
 			toast.error(`${error}`);
 			await setEmbeddingConfig();
 			return null;
@@ -420,7 +427,7 @@
 		}
 
 		try {
-			const res = await updateRAGConfig(localStorage.token, {
+			const res = await updateRAGConfig(getAccessToken(), {
 				...RAGConfig,
 				// Convert null (from cleared number inputs) to empty string so the backend
 				// can distinguish "clear this field" from "don't change this field"
@@ -431,6 +438,7 @@
 				KNOWLEDGE_MAX_FILE_SIZE: RAGConfig.KNOWLEDGE_MAX_FILE_SIZE ?? '',
 				FILE_IMAGE_COMPRESSION_WIDTH: RAGConfig.FILE_IMAGE_COMPRESSION_WIDTH ?? '',
 				FILE_IMAGE_COMPRESSION_HEIGHT: RAGConfig.FILE_IMAGE_COMPRESSION_HEIGHT ?? '',
+				RAG_EXTERNAL_RERANKER_TIMEOUT: String(RAGConfig.RAG_EXTERNAL_RERANKER_TIMEOUT ?? ''),
 				ALLOWED_FILE_EXTENSIONS: RAGConfig.ALLOWED_FILE_EXTENSIONS.split(',')
 					.map((ext) => ext.trim())
 					.filter((ext) => ext !== ''),
@@ -478,7 +486,7 @@
 	};
 
 	const setEmbeddingConfig = async () => {
-		const embeddingConfig = await getEmbeddingConfig(localStorage.token);
+		const embeddingConfig = await getEmbeddingConfig(getAccessToken());
 
 		if (embeddingConfig) {
 			RAG_EMBEDDING_ENGINE = embeddingConfig.RAG_EMBEDDING_ENGINE;
@@ -504,7 +512,7 @@
 	onMount(async () => {
 		await setEmbeddingConfig();
 
-		const config = await getRAGConfig(localStorage.token);
+		const config = await getRAGConfig(getAccessToken());
 		config.ALLOWED_FILE_EXTENSIONS = (config?.ALLOWED_FILE_EXTENSIONS ?? []).join(', ');
 
 		config.DOCLING_PARAMS =
@@ -564,7 +572,7 @@
 					.join(' · ');
 
 	onMount(() => {
-		getReindexStatus(localStorage.token)
+		getReindexStatus(getAccessToken())
 			.then((res) => {
 				if (res?.running) reindex ??= { stage: null, done: 0, total: 0, failed: 0 };
 			})
@@ -609,7 +617,7 @@
 <ResetUploadDirConfirmDialog
 	bind:show={showResetUploadDirConfirm}
 	on:confirm={async () => {
-		const res = await deleteAllFiles(localStorage.token).catch((error) => {
+		const res = await deleteAllFiles(getAccessToken()).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -623,7 +631,7 @@
 <ResetVectorDBConfirmDialog
 	bind:show={showResetConfirm}
 	on:confirm={async () => {
-		const res = await resetVectorDB(localStorage.token).catch((error) => {
+		const res = await resetVectorDB(getAccessToken()).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -634,6 +642,8 @@
 	}}
 />
 
+<VectorCollectionsModal bind:show={showVectorCollections} />
+
 <ReindexEmbeddingDataConfirmDialog
 	bind:show={showReindexConfirm}
 	title={$i18n.t('Reindex Embedding Data')}
@@ -641,7 +651,7 @@
 		'Rebuild memory, knowledge search, and file vectors with the current embedding model. It runs in the background; search may return partial results until it finishes.'
 	)}
 	on:confirm={async () => {
-		const res = await startReindex(localStorage.token).catch((error) => {
+		const res = await startReindex(getAccessToken()).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -895,7 +905,8 @@
 						</Tooltip>
 						<button
 							type="button"
-							class="mt-1 text-[0.6875rem] text-base-400 transition-colors hover:text-base-700 dark:text-base-600 dark:hover:text-base-300"
+							aria-expanded={showExternalDocumentLoaderHeadersHint}
+							class="header-variables-toggle mt-1 text-[0.6875rem] text-base-400 transition-colors hover:text-base-700 dark:text-base-600 dark:hover:text-base-300"
 							on:click={() =>
 								(showExternalDocumentLoaderHeadersHint = !showExternalDocumentLoaderHeadersHint)}
 						>
@@ -1241,6 +1252,23 @@
 							</option>
 						</SettingsSelect>
 					</AdminSettingRow>
+
+					{#if RAGConfig.TEXT_SPLITTER === 'token' || RAGConfig.RAG_FULL_TEXT_THRESHOLD_TYPE === 'token'}
+						<AdminSettingField
+							label={$i18n.t('settings.admin.documents.tiktokenEncoding.label')}
+							description={$i18n.t('settings.admin.documents.tiktokenEncoding.description')}
+							forId="tiktoken-encoding"
+						>
+							<input
+								id="tiktoken-encoding"
+								class={inputClass}
+								placeholder="cl100k_base"
+								bind:value={RAGConfig.TIKTOKEN_ENCODING_NAME}
+								autocomplete="off"
+								required
+							/>
+						</AdminSettingField>
+					{/if}
 
 					{#if RAGConfig.TEXT_SPLITTER === 'token_transformers'}
 						<AdminSettingField
@@ -1711,6 +1739,24 @@
 										/>
 									</AdminSettingField>
 								</div>
+
+								<AdminSettingRow
+									label={$i18n.t('settings.admin.documents.ragExternalRerankerTimeout.label')}
+									description={$i18n.t(
+										'settings.admin.documents.ragExternalRerankerTimeout.description'
+									)}
+									let:labelId
+								>
+									<input
+										id={`${labelId}-control`}
+										class="{inputClass} w-28!"
+										type="number"
+										min="1"
+										step="1"
+										placeholder={$i18n.t('No limit')}
+										bind:value={RAGConfig.RAG_EXTERNAL_RERANKER_TIMEOUT}
+									/>
+								</AdminSettingRow>
 							{/if}
 
 							<AdminSettingField
@@ -1878,6 +1924,22 @@
 						</div>
 					{/if}
 				</AdminSettingField>
+				<AdminSettingRow
+					let:labelId
+					label={$i18n.t('settings.admin.documents.vectorDatabase.label')}
+					description={$i18n.t('settings.admin.documents.vectorDatabase.description')}
+				>
+					<button
+						id={`${labelId}-control`}
+						class={actionButtonClass}
+						type="button"
+						on:click={() => {
+							showVectorCollections = true;
+						}}
+					>
+						{$i18n.t('View')}
+					</button>
+				</AdminSettingRow>
 			</AdminSettingSection>
 
 			<AdminSettingSection title={$i18n.t('settings.admin.documents.sections.files.title')}>
@@ -2084,7 +2146,7 @@
 								return;
 							}
 
-							const res = await stopReindex(localStorage.token).catch((error) => {
+							const res = await stopReindex(getAccessToken()).catch((error) => {
 								toast.error(`${error}`);
 								return null;
 							});
@@ -2106,3 +2168,9 @@
 		</div>
 	{/if}
 </form>
+
+<style>
+	:global(:where(html.high-contrast)) .header-variables-toggle {
+		min-height: 1.5rem;
+	}
+</style>

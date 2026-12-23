@@ -31,7 +31,7 @@
 	<Dropdown bind:show={showDropdown} {side} {align}>
 		<button
 			type="button"
-			aria-label={machineLabel}
+			aria-label={`${$i18n.t('Machine')}: ${machineServerId ? machineLabel : $i18n.t('None')}`}
 			title={machineLabel}
 			class={plain
 				? 'flex w-full min-w-0 items-center text-start text-xs font-normal leading-6 text-base-700 dark:text-base-300'
@@ -69,6 +69,8 @@
 
 			{#each machines as server (server.id)}
 				<button
+					role="menuitemradio"
+					aria-checked={machineServerId === server.id}
 					class="flex w-full h-[1.6875rem] justify-between gap-2 items-center px-2 text-[0.8125rem] cursor-pointer rounded-xl {machineServerId ===
 					server.id
 						? 'text-base-900 dark:text-base-100'

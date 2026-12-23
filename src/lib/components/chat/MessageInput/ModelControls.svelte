@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, tick } from 'svelte';
 	import { mobile, settings, user, type Model } from '$lib/stores';
 	import Controls from '../Controls/Controls.svelte';
@@ -68,7 +69,7 @@
 		});
 		saving = true;
 		try {
-			if (!(await updateUserSettings(localStorage.token, { ui: { params: $settings.params } }))) {
+			if (!(await updateUserSettings(getAccessToken(), { ui: { params: $settings.params } }))) {
 				throw new Error($i18n.t('Failed to save settings'));
 			}
 		} catch (error) {
@@ -139,7 +140,7 @@
 			<button
 				type="button"
 				aria-label={$i18n.t('Model controls')}
-				class="me-2 flex shrink-0 items-center justify-center text-base-500 transition-colors hover:text-base-700 dark:text-base-400 dark:hover:text-base-200"
+				class="me-2 high-contrast:max-md:me-0 high-contrast:max-md:size-7.5 flex shrink-0 items-center justify-center text-base-500 transition-colors hover:text-base-700 dark:text-base-400 dark:hover:text-base-200"
 			>
 				<Knobs className="size-4" />
 			</button>
@@ -149,7 +150,11 @@
 				className="w-70 max-w-[calc(100vw-2rem)] max-h-[min(21rem,calc(100dvh-2rem))] overflow-y-auto overscroll-contain scrollbar-thin"
 			>
 				{#if $mobile && active}
-					<button type="button" aria-label={$i18n.t('Back')} on:click={back}>
+					<button
+						type="button"
+						aria-label={`${$i18n.t('Back')}: ${active.control.label}`}
+						on:click={back}
+					>
 						<ChevronLeft className="size-3.5" />
 						<span>{active.control.label}</span>
 					</button>
@@ -172,7 +177,6 @@
 							{:else if $mobile}
 								<button
 									type="button"
-									aria-label={control.label}
 									id={`model-control-${model.id}-${key}`}
 									class={rowClass}
 									on:click={(event) =>
@@ -185,13 +189,7 @@
 									maxWidth={240}
 									contentClass="w-60 max-h-[calc(100dvh-2rem)] overflow-y-auto scrollbar-thin"
 								>
-									<button
-										slot="trigger"
-										type="button"
-										aria-label={control.label}
-										aria-haspopup="menu"
-										class={rowClass}
-									>
+									<button slot="trigger" type="button" aria-haspopup="menu" class={rowClass}>
 										{@render summary(model, key, control)}
 									</button>
 									{@render choices(model, key, control)}

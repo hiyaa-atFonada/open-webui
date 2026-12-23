@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onMount, onDestroy, tick } from 'svelte';
 	import dayjs from 'dayjs';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
@@ -100,7 +101,7 @@
 		error = false;
 		try {
 			const result = await getSessionTrace(
-				localStorage.token,
+				getAccessToken(),
 				session.id,
 				scope,
 				page * 50,
@@ -186,6 +187,10 @@
 	aria-label={$i18n.t('Session details')}
 	class="flex max-h-[calc(100dvh-6rem)] min-w-0 flex-col text-xs font-normal text-base-500 dark:text-base-400"
 >
+	<div class="sr-only" aria-live="polite" aria-atomic="true">
+		{error ? $i18n.t('Unable to load session.') : ''}
+	</div>
+
 	<div class="flex shrink-0 items-start gap-3 mb-3">
 		<h3 class="min-w-0 flex-1 text-sm font-normal text-base-900 dark:text-base-100 line-clamp-2">
 			{session.title || $i18n.t('Untitled chat')}
@@ -238,7 +243,7 @@
 						.locale($i18n.language)
 						.format('MMM D, YYYY · HH:mm')}</span
 				>{/if}
-			{#if session.kind === 'subagent'}<span>{$i18n.t('Sub-agent')}</span>{/if}
+			{#if session.kind === 'subagent'}<span>{$i18n.t('Subagent')}</span>{/if}
 		</div>
 		<dl class="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-3">
 			<div class="flex gap-1.5">
@@ -301,7 +306,7 @@
 		{:else if !loading && !error}
 			<SessionWaterfall {items} {page} {label} {status} {modelNames} />
 		{/if}
-		<div class="flex items-center gap-3 mb-2" aria-label={$i18n.t('Trace filter')}>
+		<div class="flex items-center gap-3 mb-2" role="group" aria-label={$i18n.t('Trace filter')}>
 			{#each [{ id: 'all', label: $i18n.t('All') }, { id: 'tools', label: $i18n.t('Tools') }, { id: 'errors', label: $i18n.t('Errors') }] as filter}
 				<button
 					type="button"
@@ -313,7 +318,7 @@
 				>
 			{/each}
 		</div>
-		<div aria-busy={loading} aria-label={$i18n.t('Saved execution sequence')}>
+		<div aria-busy={loading} role="group" aria-label={$i18n.t('Saved execution sequence')}>
 			{#if loading}<div
 					class="flex justify-center py-12"
 					role="status"
@@ -321,7 +326,7 @@
 				>
 					<Spinner className="size-5" />
 				</div>
-			{:else if error}<div role="alert" class="py-12 text-center">
+			{:else if error}<div class="py-12 text-center">
 					{$i18n.t('Unable to load session.')}
 					<button type="button" class="underline ms-2" on:click={load}>{$i18n.t('Retry')}</button>
 				</div>
@@ -373,13 +378,6 @@
 							<div
 								data-operation
 								title={item.error_type || undefined}
-								aria-label={[
-									label(item),
-									status(item),
-									item.duration_seconds !== null ? duration(item.duration_seconds) : ''
-								]
-									.filter(Boolean)
-									.join(' · ')}
 								class="flex items-center gap-2 w-full text-start px-2.5 py-1.5"
 							>
 								<span

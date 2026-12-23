@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getPageContext, onTabLeave } from '$lib/utils/page';
 	const { goto } = getPageContext();
 
@@ -22,6 +23,7 @@
 	import AccessControlModal from '../common/AccessControlModal.svelte';
 	import { user, settings } from '$lib/stores';
 	import { slugify, formatDate, copyToClipboard } from '$lib/utils';
+	import { announce } from '$lib/utils/announce';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 	import ChevronLeft from '$lib/components/icons/ChevronLeft.svelte';
@@ -156,7 +158,7 @@
 		historyError = false;
 		const page = reset ? 0 : historyPage;
 		try {
-			const entries = await getPromptHistory(localStorage.token, prompt.id, page);
+			const entries = await getPromptHistory(getAccessToken(), prompt.id, page);
 			history = reset ? entries : [...history, ...entries];
 			historyHasMore = entries.length === 20;
 			historyPage = page + 1;
@@ -165,7 +167,7 @@
 					history.find((entry) => entry.id === prompt.version_id) ||
 					(productionEntry?.id === prompt.version_id
 						? productionEntry
-						: await getPromptHistoryEntry(localStorage.token, prompt.id, prompt.version_id));
+						: await getPromptHistoryEntry(getAccessToken(), prompt.id, prompt.version_id));
 			}
 		} catch (error) {
 			historyError = true;
@@ -203,7 +205,7 @@
 		const toId = prompt.version_id;
 		comparing = true;
 		try {
-			const result = await getPromptDiff(localStorage.token, prompt.id, fromId, toId);
+			const result = await getPromptDiff(getAccessToken(), prompt.id, fromId, toId);
 			if (selectedVersionId !== fromId || prompt.version_id !== toId || editingHistory) return;
 			const before = result.from_snapshot as Record<string, unknown>;
 			const after = result.to_snapshot as Record<string, unknown>;
@@ -276,6 +278,7 @@
 	const copyContent = async () => {
 		if (await copyToClipboard(content)) {
 			contentCopied = true;
+			announce($i18n.t('Copied'));
 			if (copyTimer) clearTimeout(copyTimer);
 			copyTimer = setTimeout(() => (contentCopied = false), 2000);
 		}
@@ -291,7 +294,7 @@
 		try {
 			await metadataSave;
 			const result = await setProductionPromptVersion(
-				localStorage.token,
+				getAccessToken(),
 				prompt.id,
 				selectedHistoryEntry.id
 			);
@@ -312,7 +315,7 @@
 		if (disabled || loading || historyId === prompt.version_id) return;
 		loading = true;
 		try {
-			await deletePromptHistoryVersion(localStorage.token, prompt.id, historyId);
+			await deletePromptHistoryVersion(getAccessToken(), prompt.id, historyId);
 			if (selectedHistoryEntry?.id === historyId) selectVersion();
 			await loadHistory(true);
 			toast.success($i18n.t('Version deleted'));
@@ -349,7 +352,7 @@
 					savedTags = tags;
 				try {
 					const result = await updatePromptMetadata(
-						localStorage.token,
+						getAccessToken(),
 						prompt.id,
 						savedName,
 						savedCommand,
@@ -381,7 +384,7 @@
 		ready = true;
 		if (edit) await loadHistory(true);
 		try {
-			const result = await getPromptTags(localStorage.token);
+			const result = await getPromptTags(getAccessToken());
 			suggestionTags = (result || []).map((tag: string) => ({ name: tag }));
 		} catch (error) {
 			console.error('Failed to load prompt tags:', error);
@@ -411,7 +414,7 @@
 	onChange={async () => {
 		if (edit && prompt?.id) {
 			try {
-				const saved = await updatePromptAccessGrants(localStorage.token, prompt.id, accessGrants);
+				const saved = await updatePromptAccessGrants(getAccessToken(), prompt.id, accessGrants);
 				savedAccessGrants = structuredClone(saved.access_grants);
 				toast.success($i18n.t('Saved'));
 			} catch (error) {

@@ -358,6 +358,9 @@
 	}}
 	on:click={(e) => reveal(e, touchInteraction || e.detail === 0)}
 >
+	<div class="sr-only" aria-live="polite" aria-atomic="true">
+		{previewError ? $i18n.t('Preview failed') : ''}
+	</div>
 	{#if loading}<div class="flex h-full items-center justify-center">
 			<Spinner className="size-3.5 text-base-400 dark:text-base-500" />
 		</div>
@@ -409,7 +412,7 @@
 			class="absolute end-3 top-3 z-10 flex h-6 items-center gap-1 rounded px-1.5 text-xs text-base-400 dark:text-base-500 bg-base-0/95 dark:bg-base-850/95 hover:text-base-600 dark:hover:text-base-300 focus-visible:outline focus-visible:outline-2"
 			aria-label={$i18n.t('Document comments')}
 			aria-haspopup="dialog"
-			><Icon name="chat-bubble" size={12} strokeWidth={1.5} />{unplaced.length || '!'}</button
+			><Icon name="chat-bubble" class="size-3" strokeWidth={1.5} />{unplaced.length || '!'}</button
 		>
 	{/if}
 </div>
@@ -436,7 +439,7 @@
 			on:click={() => {
 				hoveredId = null;
 				pinned = false;
-			}}><Icon name="xmark" size={11} strokeWidth={1.5} /></button
+			}}><Icon name="xmark" class="size-2.75" strokeWidth={1.5} /></button
 		>
 		{#if commentState === 'error'}<p>
 				{$i18n.t('Could not read comments. Download the original file to review them.')}

@@ -2,7 +2,9 @@
 	import { getContext, onDestroy, onMount } from 'svelte';
 	import type { MachineTarget } from '$lib/apis/machines';
 	import { connectGitHost, getGitAccount, type GitAccount } from '$lib/apis/machines/git';
+	import { mobile } from '$lib/stores';
 	import { copyToClipboard } from '$lib/utils';
+	import { announce } from '$lib/utils/announce';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Icon from './FileNav/Icon.svelte';
 
@@ -50,7 +52,7 @@
 
 	// Reopening shows the code of a sign-in that is still waiting.
 	onMount(() => {
-		tokenInput?.focus();
+		if (!$mobile) tokenInput?.focus();
 		if (account.login?.code) void run(async () => account);
 	});
 </script>
@@ -66,7 +68,9 @@
 						type="button"
 						class="font-mono text-sm tracking-wider text-base-800 dark:text-base-200 hover:text-base-600 dark:hover:text-base-400"
 						title={$i18n.t('Copy')}
-						on:click={() => device && copyToClipboard(device.code)}>{device.code}</button
+						on:click={async () => {
+							if (device && (await copyToClipboard(device.code))) announce($i18n.t('Copied'));
+						}}>{device.code}</button
 					>
 					<a
 						class="flex items-center gap-1 text-base-500 hover:text-base-700 dark:hover:text-base-300"
@@ -75,7 +79,7 @@
 						rel="noopener noreferrer"
 						>{$i18n.t('Open {{host}}', { host: new URL(device.url).host })}<Icon
 							name="external-link"
-							size={10}
+							class="size-2.5"
 						/></a
 					>
 				</div>
@@ -100,7 +104,7 @@
 					href={account.token_url}
 					target="_blank"
 					rel="noopener noreferrer"
-					>{$i18n.t('Create a token')}<Icon name="external-link" size={10} /></a
+					>{$i18n.t('Create a token')}<Icon name="external-link" class="size-2.5" /></a
 				>
 			</div>
 		{/if}

@@ -20,6 +20,7 @@ from open_webui.models.teams import (
     TeamResponse,
     TeamRole,
     Teams,
+    team_chain_ids,
     team_permission,
 )
 from open_webui.models.tools import Tool
@@ -71,6 +72,14 @@ async def require_parent_owner(parent_id: Optional[str], user, db) -> None:
     """Placing a team under a parent takes owning that parent too."""
     if parent_id:
         await require_team(parent_id, user, db, owner=True, writable=True)
+
+
+async def require_member_management(id: Optional[str], user_ids: set[str], user, db: AsyncSession) -> None:
+    """Adding people takes member management in every private team they newly join."""
+    for team_id in await team_chain_ids(db, id):
+        team = await Teams.get_team_by_id(team_id, db=db)
+        if team.is_private and user_ids - await Teams.get_user_ids_by_team_ids([team_id], db=db):
+            await require_team(team_id, user, db, permission='manage_members')
 
 
 class UserIdsForm(BaseModel):
@@ -157,7 +166,7 @@ TEAM_ITEM_TYPES = {
 
 @router.get('/id/{id}/items', dependencies=[Depends(check_teams_enabled)])
 async def get_team_items(id: str, user=Depends(get_verified_user), db: AsyncSession = Depends(get_async_session)):
-    await require_team(id, user, db)
+    current = await require_team(id, user, db)
     grants = (
         await db.execute(
             select(AccessGrant.resource_type, AccessGrant.resource_id)
@@ -186,9 +195,11 @@ async def get_team_items(id: str, user=Depends(get_verified_user), db: AsyncSess
         if (pin.get('type'), pin.get('id')) in shared
     ]
     # Sub-teams are listed, not merged: their items stay on their own pages.
+    member_team_ids = await Teams.get_team_ids_by_member_id(user.id, db=db)
     items['team'] = [
         {'id': team.id, 'name': team.name, 'meta': team.meta, 'member_count': team.member_count}
         for team in await Teams.get_sub_teams(id, db=db)
+        if not team.is_private or team.id in member_team_ids or user.role == 'admin' or current.role == 'owner'
     ]
     return items
 
@@ -211,7 +222,8 @@ async def update_team_by_id(
             or ('identifier' in form_data.model_fields_set and form_data.identifier != current.identifier)
             or (form_data.meta is not None and form_data.meta.get('icon') != (current.meta or {}).get('icon'))
         )
-        changes = {'manage_team': settings_changed, 'manage_pins': form_data.data is not None}
+        pins_changed = 'data' in form_data.model_fields_set and form_data.data != current.data
+        changes = {'manage_team': settings_changed, 'manage_pins': pins_changed}
         if (
             moved
             or (form_data.is_private is not None and form_data.is_private != current.is_private)
@@ -221,6 +233,8 @@ async def update_team_by_id(
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
     if moved:
         await require_parent_owner(form_data.parent_id, user, db)
+        members = await Teams.get_user_ids_by_team_ids([id], db=db)
+        await require_member_management(form_data.parent_id, members, user, db)
     try:
         team = await Teams.update_team_by_id(id, form_data, db=db)
     except TeamMembershipError as e:
@@ -244,6 +258,7 @@ async def add_team_members(
     db: AsyncSession = Depends(get_async_session),
 ):
     await require_team(id, user, db, permission='manage_members', writable=True)
+    await require_member_management(id, set(form_data.user_ids), user, db)
     added = await Teams.add_members(id, form_data.user_ids, invited_by=user.id, db=db)
     if added:
         await publish_event(request, EVENTS.TEAM_MEMBER_ADDED, actor=user, subject_id=id, data={'user_ids': added})

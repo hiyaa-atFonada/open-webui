@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	export let modelId: string | null = null;
 	import { getContext, onMount, tick } from 'svelte';
 	import type { Readable } from 'svelte/store';
@@ -182,7 +183,7 @@
 		target = resolveMachineTarget(
 			machineId ?? $selectedMachineId,
 			$machines ?? [],
-			localStorage.getItem('token') ?? '',
+			getAccessToken(),
 			{ chatId: chatId, modelId: modelId }
 		);
 		if (target) {
@@ -215,6 +216,8 @@
 </script>
 
 <div class="terminal-dock min-h-0">
+	<div class="sr-only" aria-live="polite" aria-atomic="true">{expanded ? error : ''}</div>
+
 	<div
 		class="flex h-7 min-w-0 items-center border-base-1000/5 text-[11px] text-base-500 dark:border-base-0/5 dark:text-base-400"
 		class:border-b={expanded}
@@ -224,12 +227,13 @@
 				on:click={() => select(activeId)}
 				class="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-3 pr-2 text-left hover:text-base-900 dark:hover:text-base-100"
 			>
-				<Icon name="terminal" size={12} class="text-base-400 dark:text-base-600" />
+				<Icon name="terminal" class="size-3 text-base-400 dark:text-base-600" />
 				<span>{$i18n.t('Sessions')}</span>
 				{#if running}<span class="tabular-nums text-base-400">{running}</span>{/if}
 			</button>
 		{:else}
 			<div
+				data-swipe-no-gesture
 				role="tablist"
 				tabindex="-1"
 				aria-label={$i18n.t('Sessions')}
@@ -264,7 +268,7 @@
 								class="tab-close mr-1 flex h-5 w-4 items-center justify-center"
 								title={$i18n.t('Dismiss')}
 								aria-label={`${$i18n.t('Dismiss')} ${tab.command}`}
-								><Icon name="xmark" size={10} /></button
+								><Icon name="xmark" class="size-2.5" /></button
 							>{/if}
 					</div>
 				{/each}
@@ -279,7 +283,7 @@
 			aria-label={expanded ? $i18n.t('Collapse sessions') : $i18n.t('Expand sessions')}
 		>
 			<span class="flex h-7 w-7 items-center justify-center">
-				<Icon name={expanded ? 'chevron-down' : 'chevron-up'} size={14} />
+				<Icon name={expanded ? 'chevron-down' : 'chevron-up'} class="size-3.5" />
 			</span>
 		</button>
 	</div>

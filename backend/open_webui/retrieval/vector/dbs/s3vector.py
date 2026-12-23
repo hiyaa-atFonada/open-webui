@@ -129,6 +129,18 @@ class S3VectorClient(VectorDBBase):
             log.error(f"Error checking if index '{collection_name}' exists: {e}")
             return False
 
+    def list_collections(self) -> List[str]:
+        names, next_token = [], None
+        while True:
+            request_params = {'vectorBucketName': self.bucket_name}
+            if next_token:
+                request_params['nextToken'] = next_token
+            response = self.client.list_indexes(**request_params)
+            names.extend(index['indexName'] for index in response.get('indexes', []) if index.get('indexName'))
+            next_token = response.get('nextToken')
+            if not next_token:
+                return names
+
     def delete_collection(self, collection_name: str) -> None:
         """
         Delete an entire S3 Vector index/collection.
@@ -585,9 +597,6 @@ class S3VectorClient(VectorDBBase):
             log.warning(f"Collection '{collection_name}' does not exist, nothing to delete")
             return
 
-        # Check if this is a knowledge collection (not file-specific)
-        is_knowledge_collection = not collection_name.startswith('file-')
-
         try:
             if ids:
                 # Delete by specific vector IDs/keys
@@ -604,18 +613,6 @@ class S3VectorClient(VectorDBBase):
             elif filter:
                 # Handle filter-based deletion
                 log.debug("Deleting vectors by filter from collection '%s': %s", collection_name, filter)
-
-                # If this is a knowledge collection and we have a file_id filter,
-                # also clean up the corresponding file-specific collection
-                if is_knowledge_collection and 'file_id' in filter:
-                    file_id = filter['file_id']
-                    file_collection_name = f'file-{file_id}'
-                    if self.has_collection(file_collection_name):
-                        log.debug(
-                            "Found related file-specific collection '%s', deleting it to prevent duplicates",
-                            file_collection_name,
-                        )
-                        self.delete_collection(file_collection_name)
 
                 # For the main collection, implement query-then-delete
                 # First, query to get IDs matching the filter

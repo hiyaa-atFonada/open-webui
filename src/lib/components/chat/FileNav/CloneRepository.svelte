@@ -10,6 +10,7 @@
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import MachineSettingsModal from '../MachineSettingsModal.svelte';
 	import Icon from './Icon.svelte';
+	import { announce } from '$lib/utils/announce';
 
 	const i18n = getContext<any>('i18n');
 	export let machine: MachineTarget;
@@ -40,6 +41,7 @@
 	async function submit() {
 		if (disabled || cloning) return;
 		cloning = true;
+		announce($i18n.t('Cloning…'));
 		cloningDirectory = directory;
 		error = '';
 		try {
@@ -56,12 +58,17 @@
 </script>
 
 <form class="space-y-2 text-xs" on:submit|preventDefault={submit} aria-busy={cloning}>
+	<div class="sr-only" aria-live="polite" aria-atomic="true">{error}</div>
+
 	<div class="space-y-2 px-2">
 		<label class="block">
 			<span class="text-base-600 dark:text-base-400">{$i18n.t('Repository URL')}</span>
 			<input
 				class="mt-1 w-full h-7 rounded-lg border border-base-100/50 bg-base-50/40 px-2 text-xs text-base-700 outline-hidden transition-colors placeholder:text-base-300 focus:border-blue-400 dark:border-base-0/[0.04] dark:bg-base-0/[0.03] dark:text-base-300 dark:placeholder:text-base-700 dark:focus:border-blue-500 disabled:opacity-50"
 				type="text"
+				autocapitalize="off"
+				autocorrect="off"
+				spellcheck="false"
 				bind:value={url}
 				placeholder="https://github.com/owner/repository.git"
 				required
@@ -91,7 +98,6 @@
 			</div>{/if}
 
 		{#if error}<div
-				role="alert"
 				class="max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-red-600 dark:text-red-400"
 			>
 				{error}
@@ -126,7 +132,7 @@
 		>
 			{#if cloning}<Spinner className="size-4 shrink-0" />{:else}<Icon
 					name="git-branch"
-					size={14}
+					class="size-3.5"
 				/>{/if}
 			{cloning ? $i18n.t('Cloning…') : $i18n.t('Clone repository')}
 		</button>

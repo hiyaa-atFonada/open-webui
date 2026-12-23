@@ -2,8 +2,9 @@
 	import DOMPurify from 'dompurify';
 
 	import { onMount, getContext, createEventDispatcher, onDestroy, tick } from 'svelte';
+	import { get } from 'svelte/store';
 	import * as FocusTrap from 'focus-trap';
-	import { settings } from '$lib/stores';
+	import { mobile, settings } from '$lib/stores';
 	import { matchKeybinding, Shortcut } from '$lib/shortcuts';
 
 	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
@@ -39,7 +40,9 @@
 		init();
 	}
 
+	let backdropClick = false;
 	let modalElement = null;
+	let dialogElement: HTMLElement;
 	let mounted = false;
 
 	let focusTrap: FocusTrap.FocusTrap | null = null;
@@ -55,8 +58,12 @@
 		}
 	};
 
-	const getReturnFocus = (previous: HTMLElement | SVGElement) =>
-		previous.isConnected ? previous : (returnFocusTarget ?? previous);
+	const getReturnFocus = (previous: HTMLElement | SVGElement) => {
+		const target = previous.isConnected ? previous : (returnFocusTarget ?? previous);
+		return get(mobile) && target.matches('input, textarea, [contenteditable="true"]')
+			? false
+			: target;
+	};
 
 	let previousOverflow: string | null = null;
 	const restoreOverflow = () => {
@@ -112,7 +119,14 @@
 		if (show && modalElement) {
 			document.body.appendChild(modalElement);
 			returnFocusTarget = null;
-			focusTrap = FocusTrap.createFocusTrap(modalElement, { setReturnFocus: getReturnFocus });
+			const isMobile = get(mobile);
+			focusTrap = FocusTrap.createFocusTrap(modalElement, {
+				initialFocus: isMobile ? dialogElement : undefined,
+				setReturnFocus: getReturnFocus,
+				// The call window stays usable above the dialog.
+				allowOutsideClick: (e) =>
+					e.target instanceof Element && e.target.closest('#call-panel, [data-dropdown]') !== null
+			});
 			focusTrap.activate();
 
 			window.addEventListener('keydown', handleKeyDown);
@@ -138,7 +152,7 @@
 		if (focusTrap) {
 			focusTrap.deactivate();
 		}
-		if (modalElement) {
+		if (modalElement && modalElement.parentNode === document.body) {
 			document.body.removeChild(modalElement);
 		}
 	});
@@ -149,19 +163,29 @@
 	<!-- svelte-ignore a11y-no-static-element-interactions -->
 	<div
 		bind:this={modalElement}
+		tabindex="-1"
 		class="modal fixed top-0 end-0 start-0 bottom-0 bg-base-1000/60 w-full h-screen max-h-[100dvh] flex justify-center z-99999999 overflow-hidden overscroll-contain"
-		in:fade={{ duration: 10 }}
-		on:mousedown={() => {
-			cancelHandler();
+		in:fade|global={{ duration: 10 }}
+		on:mousedown|capture={(e) => {
+			backdropClick = e.button === 0 && e.target === e.currentTarget;
+		}}
+		on:mouseup|capture={(e) => {
+			backdropClick =
+				backdropClick && document.elementFromPoint(e.clientX, e.clientY) === e.currentTarget;
+		}}
+		on:click|self={() => {
+			if (backdropClick) cancelHandler();
+			backdropClick = false;
 		}}
 	>
 		<div
+			bind:this={dialogElement}
 			role="dialog"
 			aria-modal="true"
 			aria-label={title !== '' ? title : $i18n.t('Confirm your action')}
 			tabindex="-1"
 			class="m-auto max-w-full w-[32rem] mx-2 bg-base-0 dark:bg-base-950 rounded-3xl max-h-[100dvh] overflow-y-auto scrollbar-hidden shadow-3xl border border-base-0 dark:border-base-900"
-			in:flyAndScale
+			in:flyAndScale|global
 			on:mousedown={(e) => {
 				e.stopPropagation();
 			}}
@@ -178,7 +202,7 @@
 				<slot>
 					<div class=" text-sm text-base-500 flex-1">
 						{#if message !== ''}
-							{@const html = DOMPurify.sanitize(marked.parse(message))}
+							{@const html = DOMPurify.sanitize(marked.parse(message, { async: false }))}
 							{@html html}
 						{:else}
 							{$i18n.t('This action cannot be undone. Do you wish to continue?')}
@@ -200,6 +224,7 @@
 								</div>
 							{:else if inputType === 'select' && inputOptions.length}
 								<NativeSelect
+									ariaLabel={inputPlaceholder ? inputPlaceholder : $i18n.t('Select an option')}
 									className="w-full mt-2 rounded-lg py-2 px-4 text-sm dark:text-base-300 dark:bg-base-900 outline-hidden"
 									bind:value={_inputValue}
 									options={inputOptions}

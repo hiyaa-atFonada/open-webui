@@ -12,9 +12,8 @@ export type TabKind =
 	| 'terminal'
 	| 'browser'
 	| 'desktop'
-	| 'artifacts'
 	| 'preview'
-	| 'voice'
+	| 'source'
 	| 'comments'
 	| 'overview';
 export type Tab = {
@@ -30,7 +29,7 @@ export type Tab = {
 	chatNumber?: number;
 	/** Set only when a new conversation explicitly inherits another chat's context. */
 	parentChatId?: string;
-	/** For an artifacts or Overview tab: the tab of the chat it shows. */
+	/** For a preview or Overview tab: the tab of the chat it shows. */
 	sourceTabId?: string;
 	machineId?: string;
 	terminalNumber?: number;
@@ -43,9 +42,8 @@ export type Tab = {
 	dirty?: boolean;
 	untitled?: boolean;
 	target?: MachineTarget;
-	browserBaseUrl?: string;
 	context?: MachineContext | null;
-	/** For a preview tab: the cited source it shows. */
+	/** For a source tab: the cited source it shows. */
 	embed?: any;
 };
 export type TabGroup = { id: string; tabIds: string[]; activeId: string };
@@ -203,6 +201,30 @@ export function openTabInSplit(state: TabsState, tab: Tab, besideId = mainChatTa
 		: splitTab(next, tab.id, besideGroup.id, 'right');
 }
 
+/** The tab in view beside `id`: the last one used in a pane other than its own. */
+export function getTabBeside(state: TabsState, id: string): Tab | undefined {
+	const visible = state.groups
+		.filter((group) => !group.tabIds.includes(id))
+		.map((group) => group.activeId);
+	const recent = [state.activeId, ...[...state.history].reverse()];
+	const besideId = recent.find((tabId) => visible.includes(tabId)) ?? visible[0];
+	return state.tabs.find((tab) => tab.id === besideId);
+}
+
+/** The item a page shows, as a chat attachment; null for lists, forms and other pages. */
+export function pageAttachment(href: string): { type: string; id: string } | null {
+	const [, type, id] =
+		href.match(/^\/(notes|canvases|artifacts|workspace\/knowledge)\/([^/?#]+)\/?(?:[?#]|$)/) ?? [];
+	if (!id || id === 'new' || id === 'create') return null;
+	const types: Record<string, string> = {
+		notes: 'note',
+		canvases: 'canvas',
+		artifacts: 'artifact',
+		'workspace/knowledge': 'collection'
+	};
+	return { type: types[type], id: decodeURIComponent(id) };
+}
+
 function removeLayoutGroup(layout: TabLayout, groupId: string): TabLayout | null {
 	if (layout.type === 'group') return layout.groupId === groupId ? null : layout;
 	const first = removeLayoutGroup(layout.first, groupId);
@@ -353,7 +375,7 @@ export const fileTabId = (machineId: string, path: string) =>
 export function pageTabKey(url: URL): string | null {
 	if (url.pathname.startsWith('/workspace/functions')) return null;
 	if (
-		!/^\/(?:$|c\/|channels\/|notes(?:\/|$)|tasks(?:\/|$)|automations(?:\/|$)|calendar(?:\/|$)|workspace(?:\/|$)|playground(?:\/|$)|home(?:\/|$))/.test(
+		!/^\/(?:$|c\/|channels\/|notes(?:\/|$)|canvases(?:\/|$)|artifacts(?:\/|$)|library(?:\/|$)|tasks(?:\/|$)|automations(?:\/|$)|calendar(?:\/|$)|workspace(?:\/|$)|playground(?:\/|$))/.test(
 			url.pathname
 		)
 	)

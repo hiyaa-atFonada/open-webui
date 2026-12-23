@@ -7,7 +7,7 @@ from open_webui.env import (
     AIOHTTP_CLIENT_SESSION_SSL,
     VERSION,
 )
-from open_webui.retrieval.web.utils import get_ssrf_safe_session, is_identity_encoding, validate_url
+from open_webui.retrieval.web.utils import get_ssrf_safe_session, validate_url
 from open_webui.utils.json_codec import JSONCodec
 
 log = logging.getLogger(__name__)
@@ -79,6 +79,28 @@ async def post_webhook(name: str, url: str, message: str, event_data: dict, desc
                     }
                 ],
             }
+        # Teams Workflows only post Adaptive Cards, but other flows on these hosts still read the event.
+        elif 'logic.azure.com' in url or 'environment.api.powerplatform.com' in url:
+            title, *text_lines = _event_text(message, description, event_data).split('\n')
+            card_body = [{'type': 'TextBlock', 'text': title, 'weight': 'Bolder', 'wrap': True}]
+            card_body += [{'type': 'TextBlock', 'text': line, 'wrap': True} for line in text_lines if line]
+            card_body.append({'type': 'TextBlock', 'text': f'{name} ({VERSION})', 'isSubtle': True, 'wrap': True})
+            payload = {
+                **event_data,
+                'type': 'message',
+                'attachments': [
+                    {
+                        'contentType': 'application/vnd.microsoft.card.adaptive',
+                        'contentUrl': None,
+                        'content': {
+                            '$schema': 'http://adaptivecards.io/schemas/adaptive-card.json',
+                            'type': 'AdaptiveCard',
+                            'version': '1.4',
+                            'body': card_body,
+                        },
+                    }
+                ],
+            }
         # Everyone else gets the event data without gift wrapping.
         else:
             payload = event_data
@@ -92,10 +114,7 @@ async def post_webhook(name: str, url: str, message: str, event_data: dict, desc
                 allow_redirects=AIOHTTP_CLIENT_ALLOW_REDIRECTS,
                 headers={'Accept-Encoding': 'identity'},
             ) as r:
-                # The reply is only logged, so a compressed one is left unread rather than failing the delivery.
-                r_text = await r.text() if is_identity_encoding(r.headers.getall('Content-Encoding', ())) else ''
                 r.raise_for_status()
-                log.debug('r.text: %s', r_text)
 
         return True
     except Exception as e:

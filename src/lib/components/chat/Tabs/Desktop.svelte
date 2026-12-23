@@ -182,6 +182,8 @@
 <svelte:document on:fullscreenchange={fullscreenChanged} />
 
 <div bind:this={container} class="relative h-full w-full min-h-0 bg-base-0 dark:bg-base-900">
+	<div class="sr-only" aria-live="polite" aria-atomic="true">{error}</div>
+
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
 		bind:this={surface}
@@ -231,7 +233,7 @@
 			title={fullscreen ? $i18n.t('Exit full screen') : $i18n.t('Open in full screen')}
 			on:click={toggleFullscreen}
 		>
-			<Icon name={fullscreen ? 'collapse' : 'expand'} size={12} />
+			<Icon name={fullscreen ? 'collapse' : 'expand'} class="size-3" />
 		</button>
 	{/if}
 	{#if overlay}<div class="absolute inset-0"></div>{/if}

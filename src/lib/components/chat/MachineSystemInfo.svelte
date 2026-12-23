@@ -100,6 +100,10 @@
 	aria-label={$i18n.t('System info for {{name}}', { name: label })}
 	class="text-xs text-base-600 dark:text-base-400"
 >
+	<div class="sr-only" aria-live="polite" aria-atomic="true">
+		{#if error}{$i18n.t('System info unavailable')} {error}{/if}
+	</div>
+
 	<div class="flex items-start gap-3 px-4 pb-1">
 		<div class="min-w-0 flex-1">
 			{#if data}<div
@@ -119,11 +123,11 @@
 				: $i18n.t('Refresh')}
 			class="flex size-6 shrink-0 items-center justify-center rounded-lg text-base-500 transition hover:text-base-700 dark:text-base-400 dark:hover:text-base-200 disabled:opacity-50"
 		>
-			<Icon name="refresh" size={12} />
+			<Icon name="refresh" class="size-3" />
 		</button>
 	</div>
 	<div class="px-4 pt-1 pb-4">
-		{#if error}<div role="alert" class="px-2 py-2 text-xs break-words">
+		{#if error}<div class="px-2 py-2 text-xs break-words">
 				<div>{$i18n.t('System info unavailable')}</div>
 				<div class="mt-0.5 text-[0.6875rem] text-base-500">{error}</div>
 			</div>{/if}
@@ -139,6 +143,9 @@
 				</div>
 				{#if data.setup.log_tail}
 					<pre
+						tabindex="0"
+						role="region"
+						aria-label={$i18n.t('Logs')}
 						class="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-base-50 p-2 font-mono text-[0.6875rem] text-base-600 dark:bg-base-850 dark:text-base-400">{data.setup.log_tail.trim()}</pre>
 				{/if}
 			</div>

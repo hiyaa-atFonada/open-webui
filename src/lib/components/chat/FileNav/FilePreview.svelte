@@ -8,7 +8,7 @@
 	import MarkdownDocument from './MarkdownDocument.svelte';
 	import { settings, config } from '$lib/stores';
 	import { injectCsp } from '$lib/utils/csp';
-	import { sanitizeSvg } from '$lib/utils';
+	import { parseCsv, sanitizeSvg } from '$lib/utils';
 	import Spinner from '../../common/Spinner.svelte';
 	import PdfPagesPreview from '../../common/PdfPagesPreview.svelte';
 	import PanzoomContainer from '../../common/PanzoomContainer.svelte';
@@ -167,46 +167,11 @@
 		JSON.stringify([isHtml, selectedFile, target?.baseUrl, target?.context])
 	);
 	onDestroy(() => previewGeneration++);
-	// Simple CSV parser that handles quoted fields
-	const parseCsv = (text: string, delimiter: string): string[][] => {
-		const rows: string[][] = [];
-		let row: string[] = [];
-		let field = '';
-		let inQuotes = false;
-		for (let i = 0; i < text.length; i++) {
-			const ch = text[i];
-			if (inQuotes) {
-				if (ch === '"') {
-					if (text[i + 1] === '"') {
-						field += '"';
-						i++;
-					} else {
-						inQuotes = false;
-					}
-				} else {
-					field += ch;
-				}
-			} else if (ch === '"') {
-				inQuotes = true;
-			} else if (ch === delimiter) {
-				row.push(field);
-				field = '';
-			} else if (ch === '\n' || (ch === '\r' && text[i + 1] === '\n')) {
-				if (ch === '\r') i++;
-				row.push(field);
-				field = '';
-				if (row.some((c) => c !== '')) rows.push(row);
-				row = [];
-			} else {
-				field += ch;
-			}
-		}
-		row.push(field);
-		if (row.some((c) => c !== '')) rows.push(row);
-		return rows;
-	};
 
-	$: csvRows = isCsv && fileContent ? parseCsv(fileContent, csvDelimiter) : [];
+	$: csvRows =
+		isCsv && fileContent
+			? parseCsv(fileContent, csvDelimiter).filter((row) => row.some((cell) => cell !== ''))
+			: [];
 	$: csvHeader = csvRows.length > 0 ? csvRows[0] : [];
 	$: csvBody = csvRows.length > 1 ? csvRows.slice(1) : [];
 
@@ -273,6 +238,21 @@
 		? 'overflow-hidden'
 		: 'overflow-y-auto'} min-h-0 min-w-0 relative h-full"
 >
+	<div class="sr-only" aria-live="polite" aria-atomic="true">
+		{!fileLoading &&
+		(fileImageUrl ??
+			fileVideoUrl ??
+			fileAudioUrl ??
+			filePdfData ??
+			fileSqliteData ??
+			fileModelData ??
+			fileDocxData ??
+			excelWorkbook ??
+			fileOfficeSlides ??
+			fileContent) === null
+			? $i18n.t('Could not read file.')
+			: ''}
+	</div>
 	<!-- File preview -->
 	{#if fileLoading}
 		<div class="flex items-center justify-center h-full">
@@ -377,7 +357,7 @@
 				/>
 			</div>
 		{:else if isHtml && !showRaw && (previewPending || previewError)}
-			{#if previewError}<p role="alert">{previewError}</p>{:else}<Spinner />{/if}
+			{#if previewError}<p>{previewError}</p>{:else}<Spinner />{/if}
 		{:else if isHtml && !showRaw && serveUrl}
 			{#if overlay}
 				<div class="absolute top-0 start-0 end-0 bottom-0 z-10"></div>
@@ -506,7 +486,10 @@
 			<!-- Pinch covers in/out on coarse pointers; reset has no gesture, so it stays -->
 			<button
 				type="button"
-				class="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md p-1.5 text-base-500 transition hover:bg-base-100 dark:text-base-400 dark:hover:bg-base-800 pointer-coarse:hidden"
+				class="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md p-1.5 text-base-500 transition hover:bg-base-100 dark:text-base-400 dark:hover:bg-base-800 {($settings?.highContrastMode ??
+				false)
+					? ''
+					: 'pointer-coarse:hidden'}"
 				on:click={() => panzoomRef?.zoomOut()}
 				aria-label={$i18n.t('Zoom out')}
 			>
@@ -527,13 +510,16 @@
 				type="button"
 				class="h-7 min-w-12 shrink-0 rounded-md px-1.5 py-1 text-center text-[0.6875rem] font-normal tabular-nums text-base-500 transition hover:bg-base-100 dark:text-base-400 dark:hover:bg-base-800"
 				on:click={() => panzoomRef?.reset()}
-				aria-label={$i18n.t('Reset zoom')}
+				aria-label={`${$i18n.t('Reset zoom')}: ${Math.round(imageZoomLevel * 100)}%`}
 			>
 				{Math.round(imageZoomLevel * 100)}%
 			</button>
 			<button
 				type="button"
-				class="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md p-1.5 text-base-500 transition hover:bg-base-100 dark:text-base-400 dark:hover:bg-base-800 pointer-coarse:hidden"
+				class="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md p-1.5 text-base-500 transition hover:bg-base-100 dark:text-base-400 dark:hover:bg-base-800 {($settings?.highContrastMode ??
+				false)
+					? ''
+					: 'pointer-coarse:hidden'}"
 				on:click={() => panzoomRef?.zoomIn()}
 				aria-label={$i18n.t('Zoom in')}
 			>
@@ -551,6 +537,8 @@
 			<slot name="toolbar" />
 		</div>
 	{/if}
+
+	<div class="sr-only" aria-live="polite" aria-atomic="true">{showRaw ? '' : previewError}</div>
 </div>
 
 <style>

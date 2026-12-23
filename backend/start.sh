@@ -50,6 +50,8 @@ fi
 # Ollama (bundled docker image)
 
 if [[ "${USE_OLLAMA_DOCKER,,}" == "true" ]]; then
+  echo "WARNING: the :ollama image is deprecated and will stop being published in a future release." >&2
+  echo "Add Ollama from Admin Settings > Connections > Runtimes, or run Ollama as its own container." >&2
   echo "Starting bundled ollama serve..."
   ollama serve &
 fi
@@ -58,7 +60,7 @@ fi
 
 if [[ "${USE_CUDA_DOCKER,,}" == "true" ]]; then
   echo "CUDA enabled — extending LD_LIBRARY_PATH for torch/cudnn libraries."
-  export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}:/usr/local/lib/python3.12/site-packages/torch/lib:/usr/local/lib/python3.12/site-packages/nvidia/cudnn/lib"
+  export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}:/usr/local/lib/python3.13/site-packages/torch/lib:/usr/local/lib/python3.13/site-packages/nvidia/cudnn/lib"
 fi
 
 # HuggingFace space deployment

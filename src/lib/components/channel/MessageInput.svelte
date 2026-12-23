@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import MessageComposerShell from '$lib/components/common/MessageComposerShell.svelte';
 	import { toast } from 'svelte-sonner';
 	import { v4 as uuidv4 } from 'uuid';
@@ -44,6 +45,7 @@
 		getWeekday,
 		extractCurlyBraceWords
 	} from '$lib/utils';
+	import { announce } from '$lib/utils/announce';
 
 	import { getSessionUser } from '$lib/apis/auths';
 
@@ -183,7 +185,7 @@
 			text = text.replaceAll('{{USER_LOCATION}}', String(location));
 		}
 
-		const sessionUser = await getSessionUser(localStorage.token);
+		const sessionUser = await getSessionUser(getAccessToken());
 
 		if (text.includes('{{USER_NAME}}')) {
 			const name = sessionUser?.name || 'User';
@@ -280,7 +282,7 @@
 
 		if (chatInput) {
 			chatInputElement.replaceVariables(variables);
-			chatInputElement.focus();
+			if (!$mobile) chatInputElement.focus();
 		}
 	};
 
@@ -293,7 +295,7 @@
 			}
 
 			chatInputElement?.setText(text);
-			chatInputElement?.focus();
+			if (!$mobile) chatInputElement?.focus();
 
 			if (text !== '') {
 				text = await inputVariableHandler(text);
@@ -345,7 +347,7 @@
 
 		await tick();
 		if (chatInput) {
-			chatInput.focus();
+			if (!$mobile) chatInput.focus();
 			chatInput.dispatchEvent(new Event('input'));
 
 			const words = extractCurlyBraceWords(prompt);
@@ -508,6 +510,7 @@
 		}
 
 		files = [...files, fileItem];
+		announce($i18n.t('Uploading...'));
 
 		try {
 			if (prepareImage) file = await prepareImageFileHandler(file);
@@ -525,7 +528,7 @@
 					: {})
 			};
 
-			const uploadedFile = await uploadFile(localStorage.token, file, metadata, process);
+			const uploadedFile = await uploadFile(getAccessToken(), file, metadata, process);
 
 			if (uploadedFile) {
 				console.info('File upload completed:', {
@@ -539,7 +542,8 @@
 					toast.warning(uploadedFile.error);
 				}
 
-				fileItem.status = 'uploaded';
+				fileItem.status = uploadedFile.error ? 'error' : 'uploaded';
+				fileItem.error = uploadedFile.error ?? '';
 				fileItem.file = uploadedFile;
 				fileItem.id = uploadedFile.id;
 				fileItem.collection_name =
@@ -548,6 +552,7 @@
 				fileItem.url = `${uploadedFile.id}`;
 
 				files = files;
+				if (!uploadedFile.error) announce($i18n.t('File uploaded successfully'));
 			} else {
 				throw new Error($i18n.t('Failed to upload file.'));
 			}
@@ -628,7 +633,7 @@
 		files = entry.files;
 		replyToMessage = entry.reply_to_message;
 		chatInputElement?.setText(content);
-		chatInputElement?.focus();
+		if (!$mobile) chatInputElement?.focus();
 	};
 
 	const deleteQueuedMessage = (messageId: string) => {
@@ -646,7 +651,7 @@
 			const state = editor.state;
 			try {
 				const candidates = await getChannelMentionCandidates(
-					localStorage.token,
+					getAccessToken(),
 					channel.id,
 					getMentionUserQueries(state.doc),
 					{
@@ -693,6 +698,13 @@
 		files = [];
 		replyToMessage = null;
 		chatInputElement?.setText('');
+		if (
+			$mobile &&
+			document.activeElement instanceof HTMLElement &&
+			inputRoot?.querySelector<HTMLElement>(`[id="${inputId}"]`)?.contains(document.activeElement)
+		) {
+			document.activeElement.blur();
+		}
 
 		if (queued) {
 			channelRequestQueues.update((q) => ({
@@ -726,7 +738,7 @@
 		}
 
 		await tick();
-		if (!isDestroyed && targetQueueKey === queueKey)
+		if (!$mobile && !isDestroyed && targetQueueKey === queueKey)
 			chatInputElement?.focus({ preventScroll: true });
 	};
 
@@ -842,7 +854,7 @@
 		loaded = true;
 
 		window.setTimeout(() => {
-			if (chatInputElement) {
+			if (chatInputElement && !$mobile) {
 				chatInputElement.focus();
 			}
 		}, 100);
@@ -976,7 +988,7 @@
 
 							await tick();
 
-							if (chatInputElement) {
+							if (!$mobile && chatInputElement) {
 								chatInputElement.focus();
 							}
 						}}
@@ -989,7 +1001,7 @@
 
 							await tick();
 
-							if (chatInputElement) {
+							if (!$mobile && chatInputElement) {
 								chatInputElement.focus();
 							}
 						}}
@@ -1076,7 +1088,7 @@
 														on:click={() => {
 															files.splice(fileIdx, 1);
 															files = files;
-															chatInputElement?.focus();
+															if (!$mobile) chatInputElement?.focus();
 														}}
 													>
 														<svg
@@ -1105,7 +1117,7 @@
 												on:dismiss={() => {
 													files.splice(fileIdx, 1);
 													files = files;
-													chatInputElement?.focus();
+													if (!$mobile) chatInputElement?.focus();
 												}}
 												on:click={() => {
 													console.log(file);
@@ -1279,31 +1291,8 @@
 												id="voice-input-button"
 												class=" text-base-600 dark:text-base-300 hover:text-base-700 dark:hover:text-base-200 transition rounded-full p-1.5 self-center me-0.5"
 												type="button"
-												on:click={async () => {
-													try {
-														let stream = await navigator.mediaDevices
-															.getUserMedia({ audio: true })
-															.catch(function (err) {
-																toast.error(
-																	$i18n.t(
-																		`Permission denied when accessing microphone: {{error}}`,
-																		{
-																			error: err
-																		}
-																	)
-																);
-																return null;
-															});
-
-														if (stream) {
-															recording = true;
-															const tracks = stream.getTracks();
-															tracks.forEach((track) => track.stop());
-														}
-														stream = null;
-													} catch {
-														toast.error($i18n.t('Permission denied when accessing microphone'));
-													}
+												on:click={() => {
+													recording = true;
 												}}
 												aria-label={$i18n.t('Voice Input')}
 											>

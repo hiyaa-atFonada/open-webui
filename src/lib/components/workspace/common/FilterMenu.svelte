@@ -2,7 +2,13 @@
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import { tagDot } from '$lib/utils/tags';
 
-	export type FilterItem = { value: string; label: string; image?: string; dot?: string };
+	export type FilterItem = {
+		value: string;
+		label: string;
+		image?: string;
+		dot?: string;
+		count?: number;
+	};
 
 	// A string value picks one item, '' being "All"; an array picks several.
 	export type FilterSection = {
@@ -49,6 +55,22 @@
 			})),
 		search: i18n.t('Find users…'),
 		onChange
+	});
+
+	// The Library lists share this choice, as they share their layout.
+	export const folderSection = (
+		i18n: I18n,
+		value: string,
+		onChange: (folderOption: string) => void
+	): FilterSection => ({
+		label: i18n.t('Folder'),
+		icon: 'folder',
+		value,
+		items: [{ value: 'none', label: i18n.t('No folder') }],
+		onChange: (folderOption: string) => {
+			localStorage.libraryFolderOption = folderOption;
+			onChange(folderOption);
+		}
 	});
 
 	export const workspaceSections = (
@@ -121,8 +143,10 @@
 </script>
 
 <script lang="ts">
-	import { getContext } from 'svelte';
+	import { getContext, tick } from 'svelte';
 
+	import { settings } from '$lib/stores';
+	import { focusIfLost } from '$lib/utils/listFocus';
 	import { getPageContext } from '$lib/utils/page';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
@@ -144,6 +168,7 @@
 	let queries: Record<string, string> = {};
 
 	export const open = () => dropdown?.openWithFocus();
+	export const focus = () => focusIfLost(trigger);
 
 	$: active = sections.some((section) => section.value.length);
 
@@ -159,6 +184,7 @@
 
 	// Same single-key shortcut as Notes and the folder view: F opens the filter.
 	const shortcut = (event: KeyboardEvent) => {
+		if ($settings?.keyboardShortcuts === false) return;
 		if (event.key !== 'f' || event.defaultPrevented) return;
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 		if (!$pageActive || !trigger?.offsetParent) return;
@@ -209,7 +235,9 @@
 			{@const multiple = Array.isArray(section.value)}
 			{@const items = multiple
 				? matches(section, queries[section.label])
-				: [{ value: '', label: $i18n.t('All') }, ...section.items]}
+				: section.items.some((item) => item.value === '')
+					? section.items
+					: [{ value: '', label: $i18n.t('All') }, ...section.items]}
 			<DropdownSub
 				contentClass="select-none z-50 max-h-80 overflow-y-auto"
 				maxWidth={multiple ? 224 : 320}
@@ -221,7 +249,7 @@
 							>{#if section.icon === 'tag'}<TagIcon
 									className="size-3.5"
 									strokeWidth="1.5"
-								/>{:else}<FileNavIcon name={section.icon} size={14} />{/if}</span
+								/>{:else}<FileNavIcon name={section.icon} class="size-3.5" />{/if}</span
 						>
 					{/if}
 					<span class="min-w-0 flex-1 truncate text-start">{section.label}</span>
@@ -239,11 +267,7 @@
 
 				{#if section.search}
 					<div class="flex h-[1.6875rem] items-center gap-2 px-2">
-						<FileNavIcon
-							name="search"
-							size={12}
-							class="shrink-0 text-base-400 dark:text-base-500"
-						/>
+						<FileNavIcon name="search" class="size-3 shrink-0 text-base-400 dark:text-base-500" />
 						<input
 							class="min-w-0 flex-1 bg-transparent text-[0.8125rem] outline-none placeholder:text-base-400 dark:placeholder:text-base-500"
 							aria-label={section.search}
@@ -270,6 +294,9 @@
 							>
 						{/if}
 						<span class="min-w-0 flex-1 truncate text-start" title={item.label}>{item.label}</span>
+						{#if item.count !== undefined}<span class="text-xs tabular-nums text-base-400"
+								>{item.count}</span
+							>{/if}
 						{#if checked}<Check className="size-3! shrink-0" />{/if}
 					</button>
 				{:else}
@@ -282,7 +309,14 @@
 
 		{#if active}
 			<hr class="border-base-50/30 dark:border-base-800/30" />
-			<button type="button" on:click={() => clearSections(sections)}>
+			<button
+				type="button"
+				on:click={() => {
+					dropdown?.close();
+					clearSections(sections);
+					tick().then(focus);
+				}}
+			>
 				<XMark className="size-3.5" />{$i18n.t('Clear filters')}
 			</button>
 		{/if}

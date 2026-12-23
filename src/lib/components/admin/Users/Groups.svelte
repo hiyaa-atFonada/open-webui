@@ -3,6 +3,7 @@
 </script>
 
 <script>
+	import { getAccessToken } from '$lib/stores/session';
 	import { withListFocus } from '$lib/utils/listFocus';
 	import { toast } from 'svelte-sonner';
 	import { onMount, getContext } from 'svelte';
@@ -143,7 +144,7 @@
 		dropTarget = '';
 		moving = true;
 		try {
-			await updateGroupById(localStorage.token, group.id, {
+			await updateGroupById(getAccessToken(), group.id, {
 				name: group.name,
 				description: group.description,
 				parent_group_id: parentId
@@ -171,7 +172,7 @@
 
 	const setGroups = async () => {
 		/** @type {any[]} */
-		const result = await getGroups(localStorage.token);
+		const result = await getGroups(getAccessToken());
 		const byId = new Map(result.map((group) => [group.id, group]));
 		groups = result.map((group) => {
 			const ancestors = [];
@@ -199,7 +200,7 @@
 
 	/** @param {any} group */
 	const addGroupHandler = async (group) => {
-		const res = await createNewGroup(localStorage.token, group).catch((error) => {
+		const res = await createNewGroup(getAccessToken(), group).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -215,7 +216,7 @@
 	const updateDefaultPermissionsHandler = async (group) => {
 		console.debug(group.permissions);
 
-		const res = await updateUserDefaultPermissions(localStorage.token, group.permissions).catch(
+		const res = await updateUserDefaultPermissions(getAccessToken(), group.permissions).catch(
 			(error) => {
 				toast.error(`${error}`);
 				return null;
@@ -224,7 +225,7 @@
 
 		if (res) {
 			toast.success($i18n.t('Default permissions updated successfully'));
-			defaultPermissions = await getUserDefaultPermissions(localStorage.token);
+			defaultPermissions = await getUserDefaultPermissions(getAccessToken());
 		}
 		return !!res;
 	};
@@ -235,7 +236,7 @@
 			return;
 		}
 
-		defaultPermissions = await getUserDefaultPermissions(localStorage.token);
+		defaultPermissions = await getUserDefaultPermissions(getAccessToken());
 		await setGroups();
 		loaded = true;
 	});
@@ -256,10 +257,19 @@
 	<div bind:this={listElement}>
 		<div class="sticky top-0 z-10 bg-base-0 dark:bg-base-900">
 			<div class="flex h-8 items-center gap-1">
+				<div class="sr-only" aria-live="polite" aria-atomic="true">
+					{#if searching}
+						{filteredGroups.length === 0
+							? $i18n.t('No groups found')
+							: filteredGroups.length === 1
+								? $i18n.t('1 item')
+								: $i18n.t('{{count}} items', { count: filteredGroups.length })}
+					{/if}
+				</div>
 				<label
 					class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
 				>
-					<FileNavIcon name="search" size={14} class="shrink-0" />
+					<FileNavIcon name="search" class="size-3.5 shrink-0" />
 					<input
 						class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
 						data-focus-fallback

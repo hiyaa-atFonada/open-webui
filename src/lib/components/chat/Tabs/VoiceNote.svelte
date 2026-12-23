@@ -1,9 +1,11 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onMount, onDestroy, tick } from 'svelte';
-	import { config, settings } from '$lib/stores';
+	import { config, mobile, settings } from '$lib/stores';
 	import { transcribeAudio } from '$lib/apis/audio';
 	import { getCwd, uploadNewFileToMachine, type MachineTarget } from '$lib/apis/machines';
 	import { matchKeybinding, Shortcut } from '$lib/shortcuts';
+	import { createFloatingPanel } from '$lib/utils/floatingPanel';
 	import Icon from '../FileNav/Icon.svelte';
 	type VoiceNoteDraft = {
 		name: string;
@@ -46,10 +48,10 @@
 	let panel: HTMLElement;
 	let nameInput: HTMLInputElement;
 	let returnFocus: HTMLElement | null = null;
-	let position: { x: number; y: number } | null = null;
-	let drag: { pointerId: number; startX: number; startY: number; x: number; y: number } | null =
-		null;
-	let dragged = false;
+	// The Cancel button sits beside the recording pill, so the pill keeps room for it.
+	const { position, floating, dragHandle, endedDrag } = createFloatingPanel(() =>
+		recording || initializing ? 48 : 12
+	);
 	let draft: VoiceNoteDraft | undefined;
 	let initializing = true;
 	let recording = false;
@@ -144,7 +146,7 @@
 				};
 				busy = false;
 				void tick().then(() => {
-					if (!disposed) nameInput?.focus();
+					if (!disposed && !$mobile) nameInput?.focus();
 				});
 			};
 			recorder.onerror = () => {
@@ -195,7 +197,7 @@
 		error = '';
 		try {
 			const result = await transcribeAudio(
-				localStorage.token,
+				getAccessToken(),
 				new File([draft.audio], `recording.${voiceNoteExtension(draft.audio.type)}`, {
 					type: draft.audio.type
 				}),
@@ -248,68 +250,9 @@
 			busy = false;
 		}
 	};
-	const fitPosition = () => {
-		if (!position || !panel) return;
-		const { width, height } = panel.getBoundingClientRect();
-		const margin = recording || initializing ? 48 : 12;
-		const x = Math.max(margin, Math.min(position.x, window.innerWidth - width - margin));
-		const y = Math.max(12, Math.min(position.y, window.innerHeight - height - 24));
-		if (x !== position.x || y !== position.y) position = { x, y };
-	};
-	const beginDrag = (event: PointerEvent) => {
-		if (event.button !== 0) return;
-		const { left: x, top: y } = panel.getBoundingClientRect();
-		dragged = false;
-		drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, x, y };
-		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-	};
-	const moveDrag = (event: PointerEvent) => {
-		if (!drag || event.pointerId !== drag.pointerId) return;
-		const dx = event.clientX - drag.startX;
-		const dy = event.clientY - drag.startY;
-		if (!dragged && Math.hypot(dx, dy) < 5) return;
-		dragged = true;
-		position = { x: drag.x + dx, y: drag.y + dy };
-		fitPosition();
-	};
-	const endDrag = (event: PointerEvent) => {
-		if (event.pointerId !== drag?.pointerId) return;
-		drag = null;
-		if (event.type === 'pointercancel') dragged = false;
-		const target = event.currentTarget as HTMLElement;
-		if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
-	};
-	const moveWithKeyboard = (event: KeyboardEvent) => {
-		const directions = {
-			ArrowLeft: [-1, 0],
-			ArrowRight: [1, 0],
-			ArrowUp: [0, -1],
-			ArrowDown: [0, 1]
-		};
-		const direction = directions[event.key as keyof typeof directions];
-		if (!direction) return;
-		event.preventDefault();
-		event.stopPropagation();
-		const { left: x, top: y } = panel.getBoundingClientRect();
-		position = { x: x + direction[0] * 16, y: y + direction[1] * 16 };
-		fitPosition();
-	};
-	const portal = (node: HTMLElement) => {
-		document.body.appendChild(node);
-		const observer = new ResizeObserver(fitPosition);
-		observer.observe(node);
-		window.addEventListener('resize', fitPosition);
-		return {
-			destroy: () => {
-				observer.disconnect();
-				window.removeEventListener('resize', fitPosition);
-				node.remove();
-			}
-		};
-	};
 	export const finishRecording = () => {
 		if (recording) stop();
-		else nameInput?.focus();
+		else if (!$mobile) nameInput?.focus();
 	};
 	const handleKeyDown = (event: KeyboardEvent) => {
 		if (event.defaultPrevented || event.repeat || event.isComposing) return;
@@ -342,7 +285,7 @@
 		stop();
 		releaseMicrophone();
 		if (audioUrl) URL.revokeObjectURL(audioUrl);
-		if (panel?.contains(document.activeElement) && returnFocus?.isConnected) {
+		if (!$mobile && panel?.contains(document.activeElement) && returnFocus?.isConnected) {
 			returnFocus.focus({ preventScroll: true });
 		}
 	});
@@ -351,18 +294,20 @@
 <svelte:window on:keydown={handleKeyDown} />
 
 <div
-	use:portal
+	use:floating
 	bind:this={panel}
 	role="dialog"
 	aria-modal="false"
 	aria-label={$i18n.t('Voice Note')}
 	tabindex="-1"
-	style:left={position ? `${position.x}px` : undefined}
-	style:top={position ? `${position.y}px` : undefined}
-	style:bottom={position ? 'auto' : undefined}
-	style:translate={position ? 'none' : undefined}
+	style:left={$position ? `${$position.x}px` : undefined}
+	style:top={$position ? `${$position.y}px` : undefined}
+	style:bottom={$position ? 'auto' : undefined}
+	style:translate={$position ? 'none' : undefined}
 	class="voice-note-panel fixed bottom-6 left-1/2 z-[9998] max-w-[calc(100vw-2rem)] -translate-x-1/2 font-normal text-base-700 outline-none dark:text-base-200"
 >
+	<div class="sr-only" aria-live="polite" aria-atomic="true">{error}</div>
+
 	<span id="voice-note-move-hint" class="sr-only">{$i18n.t('Use arrow keys to move.')}</span>
 	{#if recording || initializing}
 		<div class="group relative">
@@ -371,7 +316,7 @@
 				aria-label={$i18n.t('Cancel')}
 				title={`${$i18n.t('Cancel')} (Esc)`}
 				aria-disabled={busy}
-				on:click={close}><Icon name="xmark" size={14} /></button
+				on:click={close}><Icon name="xmark" class="size-3.5" /></button
 			>
 			<button
 				class="voice-note-pill relative flex h-14 w-56 items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing rounded-full border border-base-100 bg-base-0 shadow-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-base-400 dark:border-base-800 dark:bg-base-850"
@@ -379,15 +324,10 @@
 				aria-label={$i18n.t(initializing ? 'Loading...' : 'Stop recording')}
 				title={`${$i18n.t('Stop recording')} · ${$i18n.t('Drag to move')}`}
 				aria-describedby="voice-note-move-hint"
-				on:pointerdown={beginDrag}
-				on:pointermove={moveDrag}
-				on:pointerup={endDrag}
-				on:pointercancel={endDrag}
-				on:keydown={moveWithKeyboard}
+				use:dragHandle
 				on:click={(event) => {
-					if (dragged) {
+					if (endedDrag()) {
 						event.preventDefault();
-						dragged = false;
 						return;
 					}
 					stop();
@@ -440,11 +380,7 @@
 						aria-describedby="voice-note-move-hint"
 						title={$i18n.t('Drag to move')}
 						class="flex h-4 w-5 touch-none select-none cursor-grab items-center justify-center rounded text-base-400 hover:text-base-600 active:cursor-grabbing dark:text-base-500 dark:hover:text-base-300"
-						on:pointerdown={beginDrag}
-						on:pointermove={moveDrag}
-						on:pointerup={endDrag}
-						on:pointercancel={endDrag}
-						on:keydown={moveWithKeyboard}
+						use:dragHandle
 					>
 						<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"
 							><circle cx="9" cy="5" r="1.5" /><circle cx="15" cy="5" r="1.5" /><circle
@@ -500,7 +436,7 @@
 								stroke-width="1.5"
 								stroke-linecap="round"
 								aria-hidden="true"><path d="M8 5v14M16 5v14" /></svg
-							>{:else}<Icon name="play" size={14} />{/if}
+							>{:else}<Icon name="play" class="size-3.5" />{/if}
 					</button>
 					<span class="text-xs leading-4 tabular-nums text-base-500 dark:text-base-400"
 						>{duration(draft.duration)}</span
@@ -511,7 +447,7 @@
 								disabled={busy}
 								aria-label={$i18n.t('Transcribe')}
 								title={$i18n.t('Transcribe')}
-								on:click={transcribe}><Icon name="page-text" size={14} /></button
+								on:click={transcribe}><Icon name="page-text" class="size-3.5" /></button
 							>{/if}
 						<a
 							class={buttonClass}
@@ -519,7 +455,7 @@
 							aria-label={$i18n.t('Download')}
 							title={$i18n.t('Download')}
 							download={`${draft.name || 'recording'}.${voiceNoteExtension(draft.audio.type)}`}
-							><Icon name="download" size={14} /></a
+							><Icon name="download" class="size-3.5" /></a
 						>
 					</div>
 					<div class="ms-1 flex items-center gap-1.5">
@@ -537,7 +473,7 @@
 					<button class={primaryButtonClass} on:click={start}>{$i18n.t('Record')}</button>
 				</div>
 			{/if}
-			{#if error}<p role="alert" class="mt-3 text-xs text-red-500">{error}</p>{/if}
+			{#if error}<p class="mt-3 text-xs text-red-500">{error}</p>{/if}
 		</div>
 	{/if}
 </div>

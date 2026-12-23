@@ -116,6 +116,7 @@
 						class="flex size-6 items-center justify-center text-base-400 dark:text-base-600"
 						type="button"
 						aria-label={$i18n.t('Add translation')}
+						aria-expanded={adding}
 						on:click={() => (adding = !adding)}><Plus className="size-3.5" /></button
 					>
 				</Tooltip>
@@ -144,6 +145,15 @@
 		</div>{/if}
 	<div class="flex items-center gap-2 px-2 py-1 text-xs text-base-500 dark:text-base-400">
 		<Search className="size-3.5 shrink-0 text-base-500" />
+		<div class="sr-only" aria-live="polite" aria-atomic="true">
+			{#if query}
+				{keys.length === 0
+					? $i18n.t('No results found')
+					: keys.length === 1
+						? $i18n.t('1 item')
+						: $i18n.t('{{count}} items', { count: keys.length })}
+			{/if}
+		</div>
 		<input
 			class="min-w-0 w-full bg-transparent py-0.5 text-xs placeholder:text-base-500 dark:placeholder:text-base-400 outline-hidden"
 			bind:value={query}

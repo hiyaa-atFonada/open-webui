@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { withListFocus } from '$lib/utils/listFocus';
+	import { getAccessToken } from '$lib/stores/session';
+	import { focusIfLost, withListFocus } from '$lib/utils/listFocus';
 	import { getPageContext } from '$lib/utils/page';
 	import type { AppLayoutContext } from '$lib/types';
-	const { goto, tab: pageTab, active } = getPageContext();
+	const { goto, active, url: pageUrl } = getPageContext();
 
 	import WorkspaceAccessModal from '$lib/components/workspace/common/WorkspaceAccessModal.svelte';
 	let accessModal: WorkspaceAccessModal;
-	import { marked } from 'marked';
 	import { toast } from 'svelte-sonner';
 	import { closePageTabs } from '$lib/stores/chatViewStates';
 	import fileSaver from 'file-saver';
@@ -20,12 +20,13 @@
 	dayjs.extend(duration);
 	dayjs.extend(relativeTime);
 
-	import { onMount, getContext } from 'svelte';
+	import { onMount, getContext, tick } from 'svelte';
 
 	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 	const appLayout = getContext<AppLayoutContext | undefined>('appLayout');
 
-	import { WEBUI_NAME, config, user, pinnedNotes, mobile, showSidebar } from '$lib/stores';
+	import { WEBUI_NAME, canUseFolders, config, user, settings } from '$lib/stores';
+	import { isPinned, pins, refreshPins, togglePin } from '$lib/stores/pins';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import {
 		createNewNote,
@@ -35,9 +36,7 @@
 		searchNotes,
 		updateNoteFolderIdById,
 		getNoteTags,
-		getNoteOwners,
-		toggleNotePinnedStatusById,
-		getPinnedNoteList
+		getNoteOwners
 	} from '$lib/apis/notes';
 	import { copyToClipboard } from '$lib/utils';
 	import { downloadNote, createNoteHandler, groupNotes, setNoteDragData } from './utils';
@@ -52,17 +51,20 @@
 	import TagIcon from '../icons/Tag.svelte';
 	import { tagDot, type FolderTag } from '$lib/utils/tags';
 	import FileNavIcon from '../chat/FileNav/Icon.svelte';
+	import NoteGraphModal from './NoteGraphModal.svelte';
+	import { noteHref } from './links';
+	import { noteMarkdownToHtml } from './markdown';
 	import Dropdown from '../common/Dropdown.svelte';
 	import DropdownMenu from '../common/DropdownMenu.svelte';
 	import DropdownSub from '../common/DropdownSub.svelte';
 	import Check from '../icons/Check.svelte';
 	import Plus from '../icons/Plus.svelte';
+	import EllipsisHorizontal from '../icons/EllipsisHorizontal.svelte';
 	import ChevronRight from '../icons/ChevronRight.svelte';
 	import AdjustmentsHorizontal from '../icons/AdjustmentsHorizontal.svelte';
 	import FilesOverlay from '../chat/MessageInput/FilesOverlay.svelte';
 	import XMark from '../icons/XMark.svelte';
 	import Loader from '../common/Loader.svelte';
-	import SidebarIcon from '../icons/Sidebar.svelte';
 	import ChevronDown from '../icons/ChevronDown.svelte';
 	import ChevronUp from '../icons/ChevronUp.svelte';
 
@@ -81,7 +83,8 @@
 	let items = null;
 	let total = null;
 
-	let query = '';
+	// A clicked #tag or a search link opens the list already filtered, e.g. ?query=tag:work.
+	let query = $pageUrl.searchParams.get('query') ?? '';
 	let searchDebounceTimer: ReturnType<typeof setTimeout>;
 	let searchController: AbortController;
 
@@ -101,6 +104,11 @@
 	let viewOption: string | null = null;
 	let permission: string | null = null;
 
+	let folderOption: string | null = null;
+	// A search covers every folder.
+	$: canFilterFolders = $canUseFolders && !query.trim();
+	$: folderId = canFilterFolders ? folderOption : null;
+
 	// Tag id 'none' means untagged, as in a folder's chat list.
 	const UNTAGGED = 'none';
 	let selectedTags: string[] = [];
@@ -113,7 +121,7 @@
 	].filter((tag) => tag.name.toLowerCase().includes(tagQuery.trim().toLowerCase()));
 
 	const loadTagOptions = async () => {
-		tagOptions = await getNoteTags(localStorage.token, permission).catch(() => tagOptions);
+		tagOptions = await getNoteTags(getAccessToken(), permission, folderId).catch(() => tagOptions);
 	};
 	const toggleTag = (id: string) => {
 		selectedTags = selectedTags.includes(id)
@@ -133,7 +141,7 @@
 	);
 
 	const loadOwnerOptions = async () => {
-		ownerOptions = await getNoteOwners(localStorage.token, permission).catch(() => ownerOptions);
+		ownerOptions = await getNoteOwners(getAccessToken(), permission).catch(() => ownerOptions);
 	};
 	const toggleOwner = (id: string) => {
 		selectedOwners = selectedOwners.includes(id)
@@ -154,10 +162,11 @@
 	let containerElement: HTMLDivElement;
 	let searchInputElement: HTMLInputElement;
 	let filterDropdown: Dropdown;
+	let filterButton: HTMLButtonElement;
 
 	const downloadHandler = async (type) => {
 		// Fetch the full note since the list response may not contain full content
-		const note = await getNoteById(localStorage.token, selectedNote.id).catch((error) => {
+		const note = await getNoteById(getAccessToken(), selectedNote.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -172,7 +181,7 @@
 	};
 
 	const deleteNoteHandler = async (id) => {
-		const res = await deleteNoteById(localStorage.token, id).catch((error) => {
+		const res = await deleteNoteById(getAccessToken(), id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -182,18 +191,16 @@
 			// The row goes right away; the refresh reconciles the pages already loaded.
 			items = (items ?? []).filter((note) => note.id !== id);
 			total = Math.max(0, (total ?? 1) - 1);
-			pinnedNotes.set(await getPinnedNoteList(localStorage.token).catch(() => []));
+			await refreshPins(getAccessToken());
 			getItemsPage(true);
 		}
 	};
 
 	const moveNoteHandler = async (note, folderId: string | null) => {
-		const res = await updateNoteFolderIdById(localStorage.token, note.id, folderId).catch(
-			(error) => {
-				toast.error(`${error}`);
-				return null;
-			}
-		);
+		const res = await updateNoteFolderIdById(getAccessToken(), note.id, folderId).catch((error) => {
+			toast.error(`${error}`);
+			return null;
+		});
 		if (!res) return;
 
 		toast.success($i18n.t('Note moved successfully'));
@@ -218,12 +225,12 @@
 			const content = await file.text();
 			const name = file.name.replace(/\.(md|txt)$/i, '');
 
-			const res = await createNewNote(localStorage.token, {
+			const res = await createNewNote(getAccessToken(), {
 				title: name,
 				data: {
 					content: {
 						json: null,
-						html: marked.parse(content ?? ''),
+						html: noteMarkdownToHtml(content ?? ''),
 						md: content
 					}
 				},
@@ -282,6 +289,7 @@
 		sortDirection !== undefined &&
 		permission !== undefined &&
 		viewOption !== undefined &&
+		folderOption !== undefined &&
 		selectedTags !== undefined &&
 		selectedOwners !== undefined
 	) {
@@ -299,6 +307,7 @@
 	$: filterCount =
 		(viewOption ? 1 : 0) +
 		(permission ? 1 : 0) +
+		(folderId ? 1 : 0) +
 		(selectedTags.length ? 1 : 0) +
 		(selectedOwners.length ? 1 : 0);
 
@@ -313,6 +322,12 @@
 		}
 	};
 
+	const setFolderOption = (value: string | null) => {
+		folderOption = value;
+		if (value) localStorage.libraryFolderOption = value;
+		else delete localStorage.libraryFolderOption;
+	};
+
 	const setDisplayOption = (value: string | null) => {
 		displayOption = value;
 		if (value) localStorage.noteDisplayOption = value;
@@ -321,8 +336,11 @@
 
 	const newNoteHandler = async () => {
 		const res = await createNoteHandler(dayjs().locale($i18n.language).format('YYYY-MM-DD'));
-		if (res) goto(`/notes/${res.id}`);
+		// A new note opens in its own tab, like opening one from the list; the list stays put.
+		if (res) open(`/notes/${res.id}`);
 	};
+
+	let showGraph = false;
 
 	const menuLabel = 'px-2 pt-1.5 pb-0.5 text-xs text-base-400 dark:text-base-500';
 	const subRow =
@@ -331,6 +349,10 @@
 		[null, 'All'],
 		['created', 'Created by you'],
 		['shared', 'Shared with you']
+	] as const;
+	const folderOptions = [
+		[null, 'All'],
+		['none', 'No folder']
 	] as const;
 	const iconButton =
 		'relative flex size-6.5 shrink-0 items-center justify-center rounded-full border border-base-100 bg-base-50/60 text-base-500 transition-colors hover:bg-base-100 hover:text-base-900 aria-expanded:bg-base-100 aria-expanded:text-base-900 dark:border-base-850 dark:bg-base-850/50 dark:text-base-400 dark:hover:bg-base-850 dark:hover:text-base-0 dark:aria-expanded:bg-base-850 dark:aria-expanded:text-base-0';
@@ -353,7 +375,7 @@
 		const results = await Promise.all(
 			pageNumbers.map((pageNumber) =>
 				searchNotes(
-					localStorage.token,
+					getAccessToken(),
 					query,
 					viewOption,
 					permission,
@@ -362,6 +384,7 @@
 					sortKey ? sortDirection : null,
 					selectedTags,
 					selectedOwners,
+					folderId,
 					signal
 				)
 			)
@@ -426,6 +449,7 @@
 
 	// Same single-key shortcuts as the folder view: / searches, F opens the filter.
 	const shortcuts = (event: KeyboardEvent) => {
+		if ($settings?.keyboardShortcuts === false) return;
 		if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
 		if (!$active || !containerElement?.offsetParent) return;
 		const target = event.target as HTMLElement | null;
@@ -445,6 +469,7 @@
 
 	const clearFilters = (search = true) => {
 		setViewOption(null);
+		setFolderOption(null);
 		permission = null;
 		selectedTags = [];
 		selectedOwners = [];
@@ -452,6 +477,7 @@
 			query = '';
 			handleSearchInput();
 		}
+		tick().then(() => focusIfLost(filterButton));
 	};
 
 	const setSortKey = (key: string) => {
@@ -498,6 +524,7 @@
 	onMount(() => {
 		viewOption = localStorage?.noteViewOption ?? null;
 		displayOption = localStorage?.noteDisplayOption ?? null;
+		folderOption = localStorage?.libraryFolderOption || null;
 
 		loaded = true;
 
@@ -591,7 +618,10 @@
 			type="button"
 			class="flex h-full w-6 shrink-0 items-center justify-center border-s border-base-100 text-base-400 transition-colors hover:bg-base-100 hover:text-base-700 dark:border-base-850 dark:hover:bg-base-800 dark:hover:text-base-200"
 			aria-label={$i18n.t('Remove filter')}
-			on:click={onClear}><XMark className="size-3" /></button
+			on:click={() => {
+				onClear();
+				tick().then(() => focusIfLost(filterButton));
+			}}><XMark className="size-3" /></button
 		>
 	</div>
 {/snippet}
@@ -603,7 +633,11 @@
 
 <FilesOverlay show={dragged} />
 
+<NoteGraphModal bind:show={showGraph} onOpen={(target) => open(noteHref(target))} />
+
 <div id="notes-container" bind:this={containerElement} class="w-full min-h-full h-full">
+	<div class="sr-only" aria-live="polite" aria-atomic="true">{error}</div>
+
 	{#if loaded && items !== null && total !== null}
 		<input
 			id="notes-import-input"
@@ -639,34 +673,22 @@
 			</div>
 		</DeleteConfirmDialog>
 
-		<div class="space-y-1">
-			<div class="flex h-8 items-center gap-1">
-				{#if $mobile && !pageTab}
-					<div class="{$showSidebar ? 'md:hidden' : ''} flex flex-none items-center">
-						<Tooltip
-							content={$showSidebar ? $i18n.t('Close Sidebar') : $i18n.t('Open Sidebar')}
-							interactive={true}
-						>
-							<button
-								id="sidebar-toggle-button"
-								class="cursor-pointer flex rounded-lg hover:bg-base-100 dark:hover:bg-base-850 transition"
-								aria-label={$showSidebar ? $i18n.t('Close Sidebar') : $i18n.t('Open Sidebar')}
-								on:click={() => {
-									showSidebar.set(!$showSidebar);
-								}}
-							>
-								<div class="self-center p-1.5">
-									<SidebarIcon className="size-4" />
-								</div>
-							</button>
-						</Tooltip>
-					</div>
-				{/if}
-
+		<!-- The same row as the Workspace lists and Canvas, under the Library tab row. -->
+		<div class="space-y-0">
+			<div class="flex h-8 w-full items-center gap-2 pb-1">
+				<div class="sr-only" aria-live="polite" aria-atomic="true">
+					{#if (query || filterCount) && total !== null}
+						{total === 0
+							? $i18n.t('No notes found')
+							: total === 1
+								? $i18n.t('1 item')
+								: $i18n.t('{{count}} items', { count: total })}
+					{/if}
+				</div>
 				<label
 					class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
 				>
-					<FileNavIcon name="search" size={14} class="shrink-0" />
+					<FileNavIcon name="search" class="size-3.5 shrink-0" />
 					<input
 						class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
 						bind:this={searchInputElement}
@@ -703,6 +725,7 @@
 				<div class="flex shrink-0 items-center gap-1">
 					<Dropdown bind:this={filterDropdown} align="end">
 						<button
+							bind:this={filterButton}
 							type="button"
 							class="{iconButton} {filterCount ? 'text-base-800 dark:text-base-100' : ''}"
 							aria-label={$i18n.t('Filter')}
@@ -723,7 +746,7 @@
 							<DropdownSub contentClass="select-none z-50" maxWidth={320} sideOffset={6}>
 								<button slot="trigger" type="button" class={subRow}>
 									<span class="text-base-500 dark:text-base-400"
-										><FileNavIcon name="eye" size={14} /></span
+										><FileNavIcon name="eye" class="size-3.5" /></span
 									>
 									<span class="min-w-0 flex-1 truncate text-start">{$i18n.t('Show')}</span>
 									<span class="max-w-24 truncate text-base-500 dark:text-base-400"
@@ -750,7 +773,7 @@
 								<DropdownSub contentClass="select-none z-50" maxWidth={320} sideOffset={6}>
 									<button slot="trigger" type="button" class={subRow}>
 										<span class="text-base-500 dark:text-base-400"
-											><FileNavIcon name="lock" size={14} /></span
+											><FileNavIcon name="lock" class="size-3.5" /></span
 										>
 										<span class="min-w-0 flex-1 truncate text-start">{$i18n.t('Access')}</span>
 										<span class="max-w-24 truncate text-base-500 dark:text-base-400"
@@ -780,7 +803,7 @@
 								>
 									<button slot="trigger" type="button" class={subRow}>
 										<span class="text-base-500 dark:text-base-400"
-											><FileNavIcon name="user" size={14} /></span
+											><FileNavIcon name="user" class="size-3.5" /></span
 										>
 										<span class="min-w-0 flex-1 truncate text-start">{$i18n.t('Owner')}</span>
 										{#if selectedOwners.length}<span class="text-xs tabular-nums text-base-400"
@@ -792,8 +815,7 @@
 									<div class="flex h-[1.6875rem] items-center gap-2 px-2">
 										<FileNavIcon
 											name="search"
-											size={12}
-											class="shrink-0 text-base-400 dark:text-base-500"
+											class="size-3 shrink-0 text-base-400 dark:text-base-500"
 										/>
 										<input
 											class="min-w-0 flex-1 bg-transparent text-[0.8125rem] outline-none placeholder:text-base-400 dark:placeholder:text-base-500"
@@ -829,6 +851,32 @@
 								</DropdownSub>
 							{/if}
 
+							{#if canFilterFolders}
+								<DropdownSub contentClass="select-none z-50" maxWidth={320} sideOffset={6}>
+									<button slot="trigger" type="button" class={subRow}>
+										<span class="text-base-500 dark:text-base-400"
+											><FileNavIcon name="folder" class="size-3.5" /></span
+										>
+										<span class="min-w-0 flex-1 truncate text-start">{$i18n.t('Folder')}</span>
+										<span class="max-w-24 truncate text-base-500 dark:text-base-400"
+											>{$i18n.t(folderOption === 'none' ? 'No folder' : 'All')}</span
+										>
+										<ChevronRight className="size-3.5 shrink-0 text-base-400 rtl:rotate-180" />
+									</button>
+									{#each folderOptions as [value, label]}
+										<button
+											type="button"
+											role="menuitemradio"
+											aria-checked={folderOption === value}
+											on:click={() => setFolderOption(value)}
+										>
+											<span class="flex-1 text-start">{$i18n.t(label)}</span>
+											{#if folderOption === value}<Check className="size-3! shrink-0" />{/if}
+										</button>
+									{/each}
+								</DropdownSub>
+							{/if}
+
 							<DropdownSub
 								contentClass="select-none z-50 max-h-80 overflow-y-auto"
 								maxWidth={320}
@@ -849,8 +897,7 @@
 									<div class="flex h-[1.6875rem] items-center gap-2 px-2">
 										<FileNavIcon
 											name="search"
-											size={12}
-											class="shrink-0 text-base-400 dark:text-base-500"
+											class="size-3 shrink-0 text-base-400 dark:text-base-500"
 										/>
 										<input
 											class="min-w-0 flex-1 bg-transparent text-[0.8125rem] outline-none placeholder:text-base-400 dark:placeholder:text-base-500"
@@ -891,7 +938,13 @@
 
 							{#if filterCount}
 								<hr class="border-base-50/30 dark:border-base-800/30" />
-								<button type="button" on:click={() => clearFilters(false)}>
+								<button
+									type="button"
+									on:click={() => {
+										filterDropdown?.close();
+										clearFilters(false);
+									}}
+								>
 									<XMark className="size-3.5" />{$i18n.t('Clear filters')}
 								</button>
 							{/if}
@@ -918,7 +971,7 @@
 									aria-checked={displayOption === value}
 									on:click={() => setDisplayOption(value)}
 								>
-									<FileNavIcon name={icon} size={14} />
+									<FileNavIcon name={icon} class="size-3.5" />
 									<span class="flex-1 text-start">{$i18n.t(label)}</span>
 									{#if displayOption === value}<Check className="size-3! shrink-0" />{/if}
 								</button>
@@ -967,23 +1020,34 @@
 						<button
 							type="button"
 							class={iconButton}
-							aria-label={$i18n.t('New Note')}
-							title={$i18n.t('New Note')}
+							aria-label={$i18n.t('Actions')}
+							title={$i18n.t('Actions')}
 						>
-							<Plus className="size-3.5" strokeWidth="2" />
+							<EllipsisHorizontal className="size-3.5" />
 						</button>
 
-						<DropdownMenu slot="content" className="w-44">
-							<button type="button" on:click={newNoteHandler}>
-								<FileNavIcon name="file-plus" size={14} />
-								<span class="flex-1 text-start">{$i18n.t('New Note')}</span>
+						<DropdownMenu slot="content" className="w-52">
+							<button type="button" on:click={() => (showGraph = true)}>
+								<FileNavIcon name="graph" class="size-3.5" />
+								<span class="flex-1 text-start">{$i18n.t('Graph view')}</span>
 							</button>
+							<hr class="border-base-50/30 dark:border-base-800/30" />
 							<button type="button" on:click={() => notesImportInputElement?.click()}>
-								<FileNavIcon name="upload" size={14} />
+								<FileNavIcon name="upload" class="size-3.5" />
 								<span class="flex-1 text-start">{$i18n.t('Import txt/md')}</span>
 							</button>
 						</DropdownMenu>
 					</Dropdown>
+
+					<button
+						type="button"
+						class={iconButton}
+						aria-label={$i18n.t('New Note')}
+						title={$i18n.t('New Note')}
+						on:click={newNoteHandler}
+					>
+						<Plus className="size-3.5" strokeWidth="2" />
+					</button>
 				</div>
 			</div>
 
@@ -999,6 +1063,9 @@
 					{/if}
 					{#if permission}
 						{@render chip($i18n.t('Access'), $i18n.t('Read Only'), () => (permission = null))}
+					{/if}
+					{#if folderId}
+						{@render chip($i18n.t('Folder'), $i18n.t('No folder'), () => setFolderOption(null))}
 					{/if}
 					{#if selectedOwners.length}
 						{@const picked = selectedOwners.map(
@@ -1045,7 +1112,6 @@
 
 			{#if error}
 				<div
-					role="alert"
 					class="mx-1 flex items-center justify-between gap-3 rounded-xl bg-red-50/60 px-3 py-2 text-xs text-red-600 dark:bg-red-500/5 dark:text-red-400"
 				>
 					<span class="min-w-0 truncate">{error}</span>
@@ -1062,34 +1128,17 @@
 					<!-- svelte-ignore a11y-no-static-element-interactions -->
 					<div class="@container h-full my-1" on:keydown={navigate}>
 						<div>
-							{#if displayOption === null}
-								<div
-									class="flex w-full items-center gap-2 px-2 pb-2 text-xs text-base-400 dark:text-base-600"
-								>
-									<div class="flex min-w-0 flex-1 items-center">
-										<button
-											class="flex min-w-0 items-center gap-1 py-0.5 text-start"
-											type="button"
-											on:click={() => setSortKey('name')}
-										>
-											{$i18n.t('Title')}
-											{#if sortKey === 'name'}
-												{#if sortDirection === 'asc'}
-													<ChevronUp className="size-2" />
-												{:else}
-													<ChevronDown className="size-2" />
-												{/if}
-											{/if}
-										</button>
-									</div>
-
+							<div
+								class="flex w-full items-center gap-2 px-2 pb-2 text-xs text-base-400 dark:text-base-600"
+							>
+								<div class="flex min-w-0 flex-1 items-center">
 									<button
-										class="flex shrink-0 items-center justify-end gap-1 py-0.5 text-end"
+										class="flex min-w-0 items-center gap-1 py-0.5 text-start"
 										type="button"
-										on:click={() => setSortKey('updated_at')}
+										on:click={() => setSortKey('name')}
 									>
-										{$i18n.t('Updated at')}
-										{#if sortKey === 'updated_at'}
+										{$i18n.t('Title')}
+										{#if sortKey === 'name'}
 											{#if sortDirection === 'asc'}
 												<ChevronUp className="size-2" />
 											{:else}
@@ -1098,7 +1147,22 @@
 										{/if}
 									</button>
 								</div>
-							{/if}
+
+								<button
+									class="flex shrink-0 items-center justify-end gap-1 py-0.5 text-end"
+									type="button"
+									on:click={() => setSortKey('updated_at')}
+								>
+									{$i18n.t('Updated at')}
+									{#if sortKey === 'updated_at'}
+										{#if sortDirection === 'asc'}
+											<ChevronUp className="size-2" />
+										{:else}
+											<ChevronDown className="size-2" />
+										{/if}
+									{/if}
+								</button>
+							</div>
 
 							{#each groupedNotes as [timeRange, notesList], idx (timeRange)}
 								<div class="w-full px-2 pb-1 text-xs text-base-500 dark:text-base-500">
@@ -1166,7 +1230,7 @@
 															{#if note.data?.content?.md?.trim()}
 																<span
 																	dir="auto"
-																	class="absolute start-0 top-0 block w-full whitespace-pre-line break-words p-1.5 [text-align:match-parent] text-[10px] leading-[13px] text-base-500 dark:text-base-400"
+																	class="absolute start-0 top-0 block w-full whitespace-pre-line break-words p-1.5 text-start text-[10px] leading-[13px] text-base-500 dark:text-base-400"
 																	><span class="block text-base-800 dark:text-base-200"
 																		>{note.title}</span
 																	>{note.data.content.md.slice(0, 600)}</span
@@ -1178,9 +1242,8 @@
 																<span class="flex h-full w-full items-center justify-center">
 																	<FileNavIcon
 																		name="page-text"
-																		size={20}
 																		strokeWidth={1.2}
-																		class="text-base-400 dark:text-base-500"
+																		class="size-5 text-base-400 dark:text-base-500"
 																	/>
 																</span>
 															{/if}
@@ -1258,13 +1321,8 @@
 															selectedNote = note;
 															showDeleteConfirm = true;
 														}}
-														isPinned={$pinnedNotes.some((n) => n.id === note.id)}
-														onPin={async () => {
-															await toggleNotePinnedStatusById(localStorage.token, note.id);
-															pinnedNotes.set(
-																await getPinnedNoteList(localStorage.token).catch(() => [])
-															);
-														}}
+														isPinned={isPinned($pins, 'note', note.id)}
+														onPin={() => togglePin(getAccessToken(), 'note', note.id)}
 														onChange={(state) => {
 															openNoteMenuId = state ? note.id : null;
 														}}
@@ -1276,9 +1334,9 @@
 																: 'opacity-0'}"
 															type="button"
 															data-focus-row={note.id}
-															aria-label={$i18n.t('Note Menu')}
+															aria-label={$i18n.t('More')}
 														>
-															<FileNavIcon name="three-dots" size={12} strokeWidth={1.4} />
+															<FileNavIcon name="three-dots" class="size-3" strokeWidth={1.4} />
 														</button>
 													</NoteMenu>
 												{/if}

@@ -116,17 +116,20 @@
 	class="flex h-full min-h-0 flex-col bg-base-0 text-xs dark:bg-base-900"
 	aria-label={$i18n.t('Compare to current')}
 >
+	<div class="sr-only" aria-live="polite" aria-atomic="true">
+		{(selectedPath && results[selectedPath]?.error) || ''}
+	</div>
+
 	<div class="flex shrink-0 items-center gap-2 px-3 py-1.5">
 		<span class="min-w-0 flex-1 font-medium">{$i18n.t('Compare to current')}</span>
 		<Dropdown bind:show={showMode} align="end">
 			<button
 				type="button"
-				aria-label={$i18n.t('Diff layout')}
+				aria-label={`${$i18n.t('Diff layout')}: ${mode === 'split' ? $i18n.t('Split') : $i18n.t('Unified')}`}
 				class="flex items-center gap-1 px-1 text-base-500"
 				><Icon
 					name={mode === 'split' ? 'split-horizontal' : 'list'}
-					size={13}
-					class="shrink-0"
+					class="size-3.25 shrink-0"
 				/>{mode === 'split' ? $i18n.t('Split') : $i18n.t('Unified')}<ChevronDown
 					className="size-3"
 				/></button
@@ -134,8 +137,9 @@
 			<div slot="content">
 				<DropdownMenu className="w-32">
 					{#each ['split', 'unified'] as option}<button
+							role="menuitemradio"
+							aria-checked={mode === option}
 							type="button"
-							aria-pressed={mode === option}
 							on:click={() => {
 								mode = option as 'split' | 'unified';
 								showMode = false;
@@ -147,8 +151,7 @@
 							}}
 							><Icon
 								name={option === 'split' ? 'split-horizontal' : 'list'}
-								size={13}
-								class="shrink-0 text-base-500"
+								class="size-3.25 shrink-0 text-base-500"
 							/><span class="flex-1 text-start"
 								>{option === 'split' ? $i18n.t('Split') : $i18n.t('Unified')}</span
 							>{#if mode === option}<Check className="size-3" />{/if}</button
@@ -221,7 +224,7 @@
 								<Spinner className="size-3" />{$i18n.t('Loading...')}
 							</div>
 						{:else if results[file.path]?.error}
-							<div class="px-3 py-3 text-base-500" role="alert">
+							<div class="px-3 py-3 text-base-500">
 								{results[file.path].error}<button
 									type="button"
 									class="ms-2 underline"

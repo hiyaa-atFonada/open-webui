@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import type { WorkBook } from 'xlsx';
 	import ExcelPreview from './ExcelPreview.svelte';
 
@@ -58,6 +59,8 @@
 	let pptxSlides: string[] = [];
 	let pptxCurrentSlide = 0;
 	let pptxError = false;
+
+	let fileContent = '';
 
 	let panzoomRef: PanzoomContainer;
 	const resetImageView = () => {
@@ -186,7 +189,7 @@
 		if (item?.type === 'collection') {
 			loading = true;
 
-			const knowledge = await getKnowledgeById(localStorage.token, item.id).catch((e) => {
+			const knowledge = await getKnowledgeById(getAccessToken(), item.id).catch((e) => {
 				console.error('Error fetching knowledge base:', e);
 				return null;
 			});
@@ -199,7 +202,7 @@
 		} else if (item?.type === 'file') {
 			loading = true;
 
-			const file = await getFileById(localStorage.token, item.id).catch((e) => {
+			const file = await getFileById(getAccessToken(), item.id).catch((e) => {
 				console.error('Error fetching file:', e);
 				return null;
 			});
@@ -217,6 +220,11 @@
 			}
 			if (isPptx) {
 				await loadPptxContent();
+			}
+			if ((isMarkdown || isCode) && !item?.file?.data?.content) {
+				fileContent = await getFileContentById(item.id)
+					.then((data) => new TextDecoder().decode(data))
+					.catch(() => '');
 			}
 
 			loading = false;
@@ -345,11 +353,26 @@
 					</div>
 				{/if}
 
+				<div class="sr-only" aria-live="polite" aria-atomic="true">
+					{selectedTab !== 'preview'
+						? ''
+						: isExcel && excelError
+							? $i18n.t('Failed to load Excel/CSV file. Please try downloading it instead.')
+							: isDocx && docxError
+								? $i18n.t('Failed to load DOCX file. Please try downloading it instead.')
+								: isPptx && pptxError
+									? $i18n.t('Failed to load PPTX file. Please try downloading it instead.')
+									: ''}
+				</div>
 				{#if isAudio || isPDF || isExcel || isCode || isMarkdown || isDocx || isPptx}
 					<div
+						role="tablist"
+						aria-label={item?.name}
 						class="flex mb-2.5 scrollbar-none overflow-x-auto w-full border-b border-base-50 dark:border-base-850/30 text-center text-sm font-normal bg-transparent dark:text-base-200"
 					>
 						<button
+							role="tab"
+							aria-selected={selectedTab === ''}
 							class="min-w-fit py-1.5 px-4 border-b {selectedTab === ''
 								? ' '
 								: ' border-transparent text-base-300 dark:text-base-600 hover:text-base-700 dark:hover:text-base-0'} transition"
@@ -360,6 +383,8 @@
 						>
 
 						<button
+							role="tab"
+							aria-selected={selectedTab === 'preview'}
 							class="min-w-fit py-1.5 px-4 border-b {selectedTab === 'preview'
 								? ' '
 								: ' border-transparent text-base-300 dark:text-base-600 hover:text-base-700 dark:hover:text-base-0'} transition"
@@ -484,7 +509,7 @@
 					{:else if isCode}
 						<div class="max-h-[60vh] overflow-scroll scrollbar-hidden text-sm relative">
 							<CodeBlock
-								code={item.file.data.content}
+								code={item.file.data.content || fileContent}
 								lang={item.name.split('.').pop()}
 								token={null}
 								edit={false}
@@ -494,7 +519,10 @@
 						</div>
 					{:else if isMarkdown}
 						<div class="max-h-[60vh] overflow-scroll scrollbar-hidden">
-							<MarkdownDocument content={item.file.data.content} id="markdown-viewer" />
+							<MarkdownDocument
+								content={item.file.data.content || fileContent}
+								id="markdown-viewer"
+							/>
 						</div>
 					{:else if isDocx}
 						{#if docxError}

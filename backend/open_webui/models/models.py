@@ -15,10 +15,25 @@ from open_webui.models.groups import Groups
 from open_webui.models.model_history import ModelHistories, ModelHistory, model_snapshot
 from open_webui.models.users import User, UserModel, UserResponse, Users
 from open_webui.utils.chat_variables import is_nested_too_deep
-from open_webui.utils.misc import json_text_variants
 from open_webui.utils.validate import validate_image_url
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationInfo, field_validator, model_validator
-from sqlalchemy import JSON, BigInteger, Boolean, Column, String, Text, case, cast, delete, func, or_, select, update
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Column,
+    String,
+    Text,
+    bindparam,
+    case,
+    cast,
+    delete,
+    func,
+    or_,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = logging.getLogger(__name__)
@@ -429,13 +444,19 @@ class ModelsTable:
             return models
 
     async def get_model_owner_ids_by_file_id(
-        self, file_id: str, owner_id: str, db: AsyncSession | None = None, include_background: bool = False
+        self,
+        file_id: str,
+        owner_id: str,
+        db: AsyncSession | None = None,
+        include_background: bool = False,
+        include_profile_image: bool = False,
     ) -> dict[str, str]:
-        """Find owner_id's file references; include_background adds read-only background/profile/avatar assets."""
+        """Find owner_id's models that reference the file; include_background adds read-only image/avatar assets."""
         async with get_async_db_context(db) as db:
             # File ids are server-generated uuids, so the text match can only over-match.
             result = await db.execute(
                 select(Model.id, Model.user_id, Model.meta).filter(
+                    Model.user_id == owner_id,
                     (Model.base_model_id.is_not(None) if not include_background else True),
                     cast(Model.meta, String).like(f'%{file_id}%'),
                 )
@@ -443,18 +464,18 @@ class ModelsTable:
             return {
                 model_id: user_id
                 for model_id, user_id, meta in result.all()
-                if (
-                    user_id == owner_id
-                    and any(
-                        isinstance(item, dict) and item.get('type') == 'file' and item.get('id') == file_id
-                        for item in meta.get('knowledge') or []
-                    )
+                if any(
+                    isinstance(item, dict) and item.get('type') == 'file' and item.get('id') == file_id
+                    for item in meta.get('knowledge') or []
                 )
                 or (
                     include_background
                     and (
-                        f'/api/v1/files/{file_id}/content'
-                        in (meta.get('background_image_url'), meta.get('profile_image_url'))
+                        meta.get('background_image_url') == f'/api/v1/files/{file_id}/content'
+                        or (
+                            include_profile_image
+                            and meta.get('profile_image_url') == f'/api/v1/files/{file_id}/content'
+                        )
                         or (meta.get('voice_avatar') or {}).get('file_id') == file_id
                         or any(
                             asset.get('file_id') == file_id
@@ -512,14 +533,19 @@ class ModelsTable:
                 return func.coalesce(func.json_array_length(Model.meta, '$.tags'), 0) == 0
             tags = cast(Model.meta, JSON)['tags']
             return case((func.json_typeof(tags) == 'array', func.json_array_length(tags)), else_=0) == 0
-        if sqlite and not tag.isascii():
-            # SQLite's LOWER() is ASCII-only, so match non-ASCII tags exact-case.
-            meta_text = cast(Model.meta, String)
-            variants = json_text_variants(tag)
-        else:
-            meta_text = func.lower(cast(Model.meta, String))
-            variants = json_text_variants(tag.lower())
-        return or_(*(meta_text.contains(f'"{variant}"', autoescape=True) for variant in variants))
+        # Older rows may store a tag as a plain string instead of {"name": ...}.
+        if sqlite:
+            value = tag.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+            return text(
+                "EXISTS (SELECT 1 FROM json_each(model.meta, '$.tags') t "
+                "WHERE json_type(model.meta, '$.tags') = 'array' "
+                "AND COALESCE(t.atom, json_extract(t.value, '$.name')) LIKE :tag_val ESCAPE '\\')"
+            ).bindparams(bindparam('tag_val', value, unique=True))
+        tags = "CAST(model.meta AS json) -> 'tags'"
+        return text(
+            f"EXISTS (SELECT 1 FROM json_array_elements(CASE WHEN json_typeof({tags}) = 'array' THEN {tags} END) t "
+            "WHERE LOWER(COALESCE(t ->> 'name', t #>> '{}')) = LOWER(:tag_val))"
+        ).bindparams(bindparam('tag_val', tag, unique=True))
 
     async def search_models(
         self,
@@ -538,12 +564,12 @@ class ModelsTable:
                 if query_key:
                     stmt = stmt.filter(
                         or_(
-                            Model.name.ilike(f'%{query_key}%'),
-                            Model.id.ilike(f'%{query_key}%'),
-                            Model.base_model_id.ilike(f'%{query_key}%'),
-                            User.name.ilike(f'%{query_key}%'),
-                            User.email.ilike(f'%{query_key}%'),
-                            User.username.ilike(f'%{query_key}%'),
+                            Model.name.icontains(query_key, autoescape=True),
+                            Model.id.icontains(query_key, autoescape=True),
+                            Model.base_model_id.icontains(query_key, autoescape=True),
+                            User.name.icontains(query_key, autoescape=True),
+                            User.email.icontains(query_key, autoescape=True),
+                            User.username.icontains(query_key, autoescape=True),
                         )
                     )
 

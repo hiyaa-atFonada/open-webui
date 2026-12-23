@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { decode } from 'html-entities';
 	import { v4 as uuidv4 } from 'uuid';
 
@@ -12,12 +13,10 @@
 
 	import ChevronUp from '../icons/ChevronUp.svelte';
 	import ChevronDown from '../icons/ChevronDown.svelte';
-	import Spinner from './Spinner.svelte';
 	import Tooltip from './Tooltip.svelte';
 	import Modal from './Modal.svelte';
 	import Icon from '$lib/components/chat/FileNav/Icon.svelte';
 	import WrenchSolid from '../icons/WrenchSolid.svelte';
-	import CheckCircle from '../icons/CheckCircle.svelte';
 	import XMark from '../icons/XMark.svelte';
 	import Image from './Image.svelte';
 	import FullHeightIframe from './FullHeightIframe.svelte';
@@ -29,6 +28,7 @@
 		type AgentView
 	} from '$lib/components/chat/Messages/agentViews';
 	import { toolCallLabel } from '$lib/components/chat/Messages/builtinToolLabels';
+	import { isToolResultError } from '$lib/components/chat/Messages/structuredOutput';
 	import { machines, settings } from '$lib/stores';
 	import { resolveMachineTarget, type MachineProcessOutput } from '$lib/apis/machines';
 	import { readTerminalStream } from '$lib/apis/machines/socket';
@@ -40,6 +40,7 @@
 		id?: string;
 		name?: string;
 		tool_id?: string;
+		method?: string;
 		display_label?: string;
 		running_label?: string;
 		arguments?: string;
@@ -110,54 +111,13 @@
 		}
 	}
 
-	function isToolResultError(value: unknown): boolean {
-		if (typeof value === 'string') {
-			const text = value.trim().toLowerCase();
-			if (
-				text.startsWith('error:') ||
-				text.startsWith('exception:') ||
-				text.startsWith('traceback') ||
-				text.startsWith('http error!')
-			) {
-				return true;
-			}
-		}
-
-		let parsed = value;
-		while (typeof parsed === 'string') {
-			try {
-				parsed = JSON.parse(parsed);
-			} catch {
-				break;
-			}
-		}
-		if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
-
-		const result = parsed as Record<string, unknown>;
-		const error = result.error;
-		if (
-			(typeof error === 'string' && error.trim().length > 0) ||
-			(typeof error === 'object' && error !== null)
-		) {
-			return true;
-		}
-
-		const status = typeof result.status === 'string' ? result.status.trim().toLowerCase() : '';
-		if (status === 'error' || status === 'failed') return true;
-
-		const message = result.message;
-		return (
-			(result.success === false || result.ok === false) &&
-			((typeof message === 'string' && message.trim().length > 0) ||
-				(typeof message === 'object' && message !== null))
-		);
-	}
-
 	export let resultContent: string = '';
 
 	$: result = resultContent || decode(attributes?.result ?? '');
-	$: files = parseJSONString(decode(attributes?.files ?? ''));
-	$: embeds = parseJSONString(decode(attributes?.embeds ?? ''));
+	$: rawFiles = attributes?.files ?? '';
+	$: rawEmbeds = attributes?.embeds ?? '';
+	$: files = rawFiles ? parseJSONString(decode(rawFiles)) : '';
+	$: embeds = rawEmbeds ? parseJSONString(decode(rawEmbeds)) : '';
 	$: isAskUser = attributes?.name === 'ask_user';
 	$: needsInput = isAskUser && attributes?.status === 'pending';
 	$: needsApproval = !isAskUser && attributes?.status === 'pending' && resolvable;
@@ -180,7 +140,7 @@
 	let stopLive: (() => void) | undefined;
 	$: background = view?.kind === 'command' ? view.background : undefined;
 	$: liveTarget = background
-		? resolveMachineTarget(background.machineId, $machines ?? [], localStorage.token, {
+		? resolveMachineTarget(background.machineId, $machines ?? [], getAccessToken(), {
 				chatId: $chatId
 			})
 		: null;
@@ -245,7 +205,8 @@
 			? { ...view, output: view.output + live.output, exitCode: live.exitCode }
 			: view;
 	$: isActive = isPreparing || isExecuting || liveRunning;
-	$: isError = attributes?.status === 'failed' || (isDone && isToolResultError(result));
+	$: status = attributes?.status;
+	$: isError = status === 'failed' || (isDone && isToolResultError(result));
 	$: toolName = view ? agentViewName(view) : attributes.name;
 	// Literal keys so the i18n parser picks them up.
 	const viewText = (kind: AgentView['kind'], done: boolean, NAME: string) => {
@@ -304,8 +265,10 @@
 					)
 			: null;
 
-	$: parsedArgs = parseArguments(args);
-	$: parsedResult = parseJSONString(result);
+	let parsedArgs: Record<string, unknown> | null = null;
+	$: if (open) parsedArgs = !view && args ? parseArguments(args) : null;
+	let parsedResult: unknown = null;
+	$: if (open) parsedResult = !view && isDone && result ? parseJSONString(result) : null;
 
 	const toggleOpen = () => {
 		open = !open;
@@ -363,27 +326,8 @@
 					? 'shimmer'
 					: ''}"
 			>
-				<!-- Status icon -->
-				{#if isActive}
-					<div>
-						<Spinner className="size-4" />
-					</div>
-				{:else if isRejected}
-					<div class="text-red-400 dark:text-red-500">
-						<XMark className="size-4" strokeWidth="2.5" />
-					</div>
-				{:else if isError}
-					<div class="text-red-500 dark:text-red-400">
-						<XMark className="size-4" strokeWidth="2.5" />
-					</div>
-				{:else if isDone}
-					<div class="text-emerald-500 dark:text-emerald-400">
-						<CheckCircle className="size-4" strokeWidth="2" />
-					</div>
-				{:else}
-					<div class="text-base-400 dark:text-base-500">
-						<WrenchSolid className="size-3.5" />
-					</div>
+				{#if needsInput || needsApproval}
+					<WrenchSolid className="size-3.5 shrink-0" />
 				{/if}
 
 				<!-- Label, with an edit's line counts right after it -->
@@ -425,6 +369,10 @@
 								>{/if}
 						</span>
 					{/if}
+					<!-- Failed or denied -->
+					{#if !isActive && (isRejected || isError)}
+						<div class="shrink-0 self-center"><XMark className="size-4" /></div>
+					{/if}
 				</div>
 
 				{#if needsApproval && !isAskUser}
@@ -455,7 +403,7 @@
 								class="text-base-400 dark:text-base-500 hover:text-base-600 dark:hover:text-base-300 transition-colors duration-100"
 								on:click|stopPropagation={() => (showTerminal = true)}
 							>
-								<Icon name="terminal" size={14} />
+								<Icon name="terminal" class="size-3.5" />
 							</button>
 						</Tooltip>
 					{/if}
@@ -481,6 +429,9 @@
 						{#if view.kind === 'program'}
 							<!-- Token colors follow the theme through .program-code in app.css. -->
 							<pre
+								tabindex="0"
+								role="region"
+								aria-label={$i18n.t('Code')}
 								class="program-code text-xs text-base-800 dark:text-base-200 bg-base-50 dark:bg-base-900 rounded-lg p-2.5 max-h-80 overflow-auto"><code
 									class="language-python whitespace-pre font-mono"
 									>{#await import('highlight.js')}{view.code}{:then { default: hljs }}{@html hljs.highlight(
@@ -491,6 +442,9 @@
 						{/if}
 						{#if view.kind === 'command' || viewOutput}
 							<pre
+								tabindex="0"
+								role="region"
+								aria-label={$i18n.t('Output')}
 								class="text-xs text-base-600 dark:text-base-300 whitespace-pre-wrap break-words font-mono max-h-80 overflow-y-auto">{#if view.kind === 'command'}<span
 										class="text-base-400 dark:text-base-500 select-none"
 										>$ </span><span class="text-base-900 dark:text-base-100">{view.command}</span

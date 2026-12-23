@@ -106,7 +106,7 @@
 				<button
 					bind:this={card.trigger}
 					type="button"
-					aria-label={$i18n.t('Trigger')}
+					aria-label={`${$i18n.t('Trigger')}: ${kind?.label}`}
 					class="flex min-w-0 items-center gap-1.5 text-xs text-base-500 transition-colors hover:text-base-800 dark:text-base-400 dark:hover:text-base-200"
 				>
 					<svelte:component this={kind?.icon} className="size-3 shrink-0" />
@@ -116,6 +116,8 @@
 					<DropdownMenu className="min-w-[9.375rem]">
 						{#each triggerKinds.filter((option) => option.key !== 'WEBHOOK' || card === webhookCard || (canEdit && allowWebhook && !webhookEnabled)) as option (option.key)}
 							<button
+								role="menuitemradio"
+								aria-checked={option.key === kind?.key}
 								type="button"
 								class="flex h-7 w-full select-none items-center gap-2 rounded-lg px-2 text-xs transition hover:bg-base-50/40 dark:hover:bg-base-0/4"
 								on:click={() => setTriggerKind(card, option.key)}

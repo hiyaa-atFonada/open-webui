@@ -126,6 +126,8 @@
 </script>
 
 <div class="sqlite-view flex flex-col h-full">
+	<div class="sr-only" aria-live="polite" aria-atomic="true">{error ?? queryError ?? ''}</div>
+
 	{#if loading}
 		<div class="flex items-center justify-center h-full"><Spinner className="size-4" /></div>
 	{:else if error}
@@ -141,6 +143,7 @@
 		>
 			{#each tables as table}
 				<button
+					aria-pressed={table === selectedTable && !queryMode}
 					class="shrink-0 px-2 py-1 text-xs rounded-lg transition
 						{table === selectedTable && !queryMode
 						? 'bg-base-100 dark:bg-base-800 text-base-700 dark:text-base-200 font-normal'
@@ -152,6 +155,7 @@
 			{/each}
 			<div class="flex-1"></div>
 			<button
+				aria-pressed={queryMode}
 				class="shrink-0 px-2 py-1 text-xs rounded-lg transition font-mono
 					{queryMode
 					? 'bg-base-100 dark:bg-base-800 text-base-700 dark:text-base-200 font-normal'

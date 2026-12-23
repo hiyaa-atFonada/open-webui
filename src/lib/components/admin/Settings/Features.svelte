@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken, clearAccessToken } from '$lib/stores/session';
 	import { getBackendConfig, getModels } from '$lib/apis';
 	import { getAdminConfig, updateAdminConfig } from '$lib/apis/auths';
 	import { getChatConfig, updateChatConfig } from '$lib/apis/chats';
@@ -68,6 +69,10 @@
 		FOLDER_MAX_FILE_COUNT: $i18n.t('settings.admin.general.folderMaxFileCount.label'),
 		ENABLE_MEMORIES: $i18n.t('settings.admin.general.memories.label'),
 		ENABLE_MEMORY_SYSTEM_CONTEXT: $i18n.t('settings.admin.general.memorySystemContext.label'),
+		ENABLE_MEMORY_BACKGROUND_REVIEW: $i18n.t('settings.admin.general.memoryBackgroundReview.label'),
+		MEMORIES_REVIEW_INTERVAL_TURNS: $i18n.t('settings.admin.general.memoryReviewInterval.label'),
+		MEMORIES_USER_CHAR_LIMIT: $i18n.t('settings.admin.general.memoryUserCharLimit.label'),
+		MEMORIES_CONTEXT_CHAR_LIMIT: $i18n.t('settings.admin.general.memoryContextCharLimit.label'),
 		ENABLE_SKILL_LAZY_LOADING: $i18n.t('settings.admin.general.skillLazyLoading.label'),
 		SKILL_CONTENT_MAX_CHARS: $i18n.t('settings.admin.general.skillContentMaxChars.label'),
 		SKILL_PREVIEW_MAX_CHARS: $i18n.t('settings.admin.general.skillPreviewMaxChars.label'),
@@ -81,9 +86,12 @@
 		ENABLE_CHANNELS: $i18n.t('settings.admin.general.channels.label'),
 		ENABLE_TEAMS: $i18n.t('settings.admin.general.teams.label'),
 		ENABLE_TASKS: $i18n.t('settings.admin.general.tasks.label'),
+		ENABLE_CANVAS: $i18n.t('settings.admin.general.canvas.label'),
+		ENABLE_ARTIFACTS: $i18n.t('settings.admin.general.artifacts.label'),
 		ENABLE_ENCRYPTED_CHANNELS: $i18n.t('settings.admin.general.encryptedChannels.label'),
 		CHANNEL_MODEL_RESPONSE_MODE: $i18n.t('settings.admin.general.modelResponseMode.label'),
 		ENABLE_APPS: $i18n.t('settings.admin.general.apps.label'),
+		ENABLE_TETHER: $i18n.t('settings.admin.general.tether.label'),
 		ENABLE_CALENDAR: $i18n.t('settings.admin.general.calendar.label'),
 		ENABLE_CALENDAR_SUBSCRIPTIONS: $i18n.t('settings.admin.general.calendarSubscriptions.label'),
 		ENABLE_CALENDAR_PUBLISHING: $i18n.t('settings.admin.general.calendarPublishing.label'),
@@ -196,7 +204,7 @@
 		saving = true;
 		try {
 			const [res, updatedChatConfig] = await Promise.all([
-				updateAdminConfig(localStorage.token, {
+				updateAdminConfig(getAccessToken(), {
 					...adminConfig,
 					SKILL_CONTENT_MAX_CHARS: adminConfig.SKILL_CONTENT_MAX_CHARS ?? null,
 					SKILL_PREVIEW_MAX_CHARS: adminConfig.SKILL_PREVIEW_MAX_CHARS ?? null,
@@ -204,7 +212,7 @@
 					TOOL_OUTPUT_MAX_CHARS: adminConfig.TOOL_OUTPUT_MAX_CHARS ?? null,
 					AUTOMATION_CODE_TIMEOUT: adminConfig.AUTOMATION_CODE_TIMEOUT || null
 				}),
-				updateChatConfig(localStorage.token, {
+				updateChatConfig(getAccessToken(), {
 					...chatConfig,
 					TOOL_SEARCH_ALWAYS_LOADED: toolSearchAlwaysLoaded
 						.split(',')
@@ -214,7 +222,7 @@
 			]);
 			if (!res) throw new Error($i18n.t('Failed to update settings'));
 			if (res.sessions_revoked) {
-				localStorage.removeItem('token');
+				clearAccessToken();
 				window.location.href = '/auth?state=logout&form=signin';
 				return;
 			}
@@ -241,10 +249,10 @@
 	onMount(async () => {
 		try {
 			[adminConfig, chatConfig, workspaceModels, baseModels] = await Promise.all([
-				getAdminConfig(localStorage.token),
-				getChatConfig(localStorage.token),
-				getBaseModels(localStorage.token),
-				getModels(localStorage.token)
+				getAdminConfig(getAccessToken()),
+				getChatConfig(getAccessToken()),
+				getBaseModels(getAccessToken()),
+				getModels(getAccessToken())
 			]);
 			toolSearchAlwaysLoaded = (chatConfig.TOOL_SEARCH_ALWAYS_LOADED ?? []).join(', ');
 			readChatConfigMetadata();
@@ -330,6 +338,20 @@
 					<Switch bind:state={adminConfig.ENABLE_TASKS} ariaLabelledbyId={labelId} />
 				</AdminSettingRow>
 				<AdminSettingRow
+					label={$i18n.t('settings.admin.general.canvas.label')}
+					description={$i18n.t('settings.admin.general.canvas.description')}
+					let:labelId
+				>
+					<Switch bind:state={adminConfig.ENABLE_CANVAS} ariaLabelledbyId={labelId} />
+				</AdminSettingRow>
+				<AdminSettingRow
+					label={$i18n.t('settings.admin.general.artifacts.label')}
+					description={$i18n.t('settings.admin.general.artifacts.description')}
+					let:labelId
+				>
+					<Switch bind:state={adminConfig.ENABLE_ARTIFACTS} ariaLabelledbyId={labelId} />
+				</AdminSettingRow>
+				<AdminSettingRow
 					label={$i18n.t('settings.admin.general.userStatus.label')}
 					description={$i18n.t('settings.admin.general.userStatus.description')}
 					let:labelId
@@ -412,6 +434,13 @@
 				>
 					<Switch bind:state={adminConfig.ENABLE_APPS} ariaLabelledbyId={labelId} />
 				</AdminSettingRow>
+				<AdminSettingRow
+					label={$i18n.t('settings.admin.general.tether.label')}
+					description={$i18n.t('settings.admin.general.tether.description')}
+					let:labelId
+				>
+					<Switch bind:state={adminConfig.ENABLE_TETHER} ariaLabelledbyId={labelId} />
+				</AdminSettingRow>
 			</AdminSettingSection>
 
 			<AdminSettingSection title={$i18n.t('Chats')}>
@@ -457,6 +486,66 @@
 							ariaLabelledbyId={labelId}
 						/>
 					</AdminSettingRow>
+					{#if adminConfig.ENABLE_MEMORY_SYSTEM_CONTEXT}
+						<AdminSettingRow
+							label={$i18n.t('settings.admin.general.memoryUserCharLimit.label')}
+							description={$i18n.t('settings.admin.general.memoryUserCharLimit.description')}
+							labelClassName="text-base-500 dark:text-base-400"
+							let:labelId
+						>
+							<input
+								id={`${labelId}-control`}
+								class="{inputClass} w-28!"
+								type="number"
+								min="1"
+								step="1"
+								bind:value={adminConfig.MEMORIES_USER_CHAR_LIMIT}
+							/>
+						</AdminSettingRow>
+						<AdminSettingRow
+							label={$i18n.t('settings.admin.general.memoryContextCharLimit.label')}
+							description={$i18n.t('settings.admin.general.memoryContextCharLimit.description')}
+							labelClassName="text-base-500 dark:text-base-400"
+							let:labelId
+						>
+							<input
+								id={`${labelId}-control`}
+								class="{inputClass} w-28!"
+								type="number"
+								min="1"
+								step="1"
+								bind:value={adminConfig.MEMORIES_CONTEXT_CHAR_LIMIT}
+							/>
+						</AdminSettingRow>
+					{/if}
+					<AdminSettingRow
+						label={$i18n.t('settings.admin.general.memoryBackgroundReview.label')}
+						description={$i18n.t('settings.admin.general.memoryBackgroundReview.description')}
+						labelClassName="text-base-500 dark:text-base-400"
+						let:labelId
+					>
+						<Switch
+							bind:state={adminConfig.ENABLE_MEMORY_BACKGROUND_REVIEW}
+							ariaLabelledbyId={labelId}
+						/>
+					</AdminSettingRow>
+					{#if adminConfig.ENABLE_MEMORY_BACKGROUND_REVIEW}
+						<AdminSettingRow
+							label={$i18n.t('settings.admin.general.memoryReviewInterval.label')}
+							description={$i18n.t('settings.admin.general.memoryReviewInterval.description')}
+							labelClassName="text-base-500 dark:text-base-400"
+							let:labelId
+						>
+							<input
+								id={`${labelId}-control`}
+								class="{inputClass} w-28!"
+								type="number"
+								min="1"
+								step="1"
+								bind:value={adminConfig.MEMORIES_REVIEW_INTERVAL_TURNS}
+							/>
+						</AdminSettingRow>
+					{/if}
 				{/if}
 				<AdminSettingRow
 					label={$i18n.t('settings.admin.general.comments.label')}
@@ -483,10 +572,12 @@
 					<Switch bind:state={adminConfig.ENABLE_COMMUNITY_SHARING} ariaLabelledbyId={labelId} />
 				</AdminSettingRow>
 				<AdminSettingField
+					forId="response-watermark"
 					label={$i18n.t('settings.admin.general.responseWatermark.label')}
 					description={$i18n.t('settings.admin.general.responseWatermark.description')}
 				>
 					<Textarea
+						id="response-watermark"
 						className={textareaClass}
 						placeholder={$i18n.t('Enter a watermark for the response. Leave empty for none.')}
 						bind:value={adminConfig.RESPONSE_WATERMARK}
@@ -589,10 +680,12 @@
 					</AdminSettingRow>
 
 					<AdminSettingField
+						forId="context-compaction-prompt"
 						label={$i18n.t('settings.admin.interface.contextCompactionPrompt.label')}
 						description={$i18n.t('settings.admin.interface.contextCompactionPrompt.description')}
 					>
 						<Textarea
+							id="context-compaction-prompt"
 							className={textareaClass}
 							bind:value={chatConfig.CONTEXT_COMPACTION_PROMPT_TEMPLATE}
 							maxSize={300}

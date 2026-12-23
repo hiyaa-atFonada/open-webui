@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getVersionUpdates } from '$lib/apis';
 	import { getOllamaVersion } from '$lib/apis/ollama';
 	import { WEBUI_BASE_URL, WEBUI_BUILD_CHANNEL, WEBUI_VERSION } from '$lib/constants';
@@ -11,6 +12,7 @@
 	import UserSettingSection from './UserSettingSection.svelte';
 	import NightSky from './About/NightSky.svelte';
 	import SponsorNotice from '$lib/components/admin/Users/SponsorNotice.svelte';
+	import { announce } from '$lib/utils/announce';
 
 	const i18n: any = getContext('i18n');
 
@@ -24,7 +26,7 @@
 			!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 	};
 
-	let updateAvailable = null;
+	let updateAvailable: boolean | null = null;
 	let version = {
 		current: '',
 		latest: ''
@@ -64,7 +66,7 @@
 
 	const checkForVersionUpdates = async () => {
 		updateAvailable = null;
-		version = await getVersionUpdates(localStorage.token).catch((error) => {
+		version = await getVersionUpdates(getAccessToken()).catch((error) => {
 			return {
 				current: WEBUI_VERSION,
 				latest: null
@@ -78,7 +80,7 @@
 	};
 
 	onMount(async () => {
-		ollamaVersion = await getOllamaVersion(localStorage.token).catch((error) => {
+		ollamaVersion = await getOllamaVersion(getAccessToken()).catch((error) => {
 			return '';
 		});
 
@@ -141,8 +143,15 @@
 					{#if WEBUI_BUILD_CHANNEL === 'main' && $config?.features?.enable_version_update_check}
 						<button
 							class={actionButtonClass}
-							on:click={() => {
-								checkForVersionUpdates();
+							on:click={async () => {
+								await checkForVersionUpdates();
+								announce(
+									version.latest === null
+										? $i18n.t('Could not check for updates')
+										: updateAvailable
+											? `v${version.latest} ${$i18n.t('available!')}`
+											: $i18n.t('(latest)')
+								);
 							}}
 						>
 							{$i18n.t('settings.personal.about.checkForUpdates.label')}

@@ -22,7 +22,7 @@ from open_webui.models.chat_messages import ChatMessage, ChatMessages
 from open_webui.models.folders import Folders
 from open_webui.models.tags import Tags, delete_resource_tags, get_tag_id, resource_tag_filter
 from open_webui.runs import has_active_runs
-from open_webui.utils.misc import get_output_text, sanitize_data_for_db, sanitize_text_for_db
+from open_webui.utils.misc import get_output_text, limit_search_terms, sanitize_data_for_db, sanitize_text_for_db
 from open_webui.utils.session_records import has_pending_tool_approval
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import (
@@ -90,7 +90,7 @@ def chat_search_content_query(text: str) -> str:
 
 
 def chat_search_terms(text: str) -> list[str]:
-    return list(dict.fromkeys(re.findall(r'[a-z0-9]+', text.lower())))[:12]
+    return limit_search_terms(re.findall(r'[a-z0-9]+', text.lower()))
 
 
 def chat_message_list(chat: dict) -> list:
@@ -151,7 +151,7 @@ def chat_search_message_content_match_sql(dialect_name: str, key: str) -> str:
         SELECT 1
         FROM chat_message AS message
         WHERE message.chat_id = Chat.id
-        AND LOWER({content}) LIKE '%' || :{key} || '%'
+        AND LOWER({content}) LIKE '%' || :{key} || '%' ESCAPE '\\'
     )
     """
 
@@ -494,6 +494,8 @@ class ChatTable:
             yield message
             message = self._clean_null_bytes(message)
             await ChatMessages.upsert_message(message_id, chat_id, row.user_id, message, db=session)
+            if message.get('done') and row.done is False:
+                chat.updated_at = int(time.time())
 
     def _clean_null_bytes(self, obj):
         """Recursively remove null bytes from strings in dict/list structures."""
@@ -771,6 +773,11 @@ class ChatTable:
     async def get_chat_ids_by_user_id(self, user_id: str, db: AsyncSession | None = None) -> list[str]:
         async with get_async_db_context(db) as session:
             result = await session.execute(select(Chat.id).filter_by(user_id=user_id))
+            return list(result.scalars().all())
+
+    async def get_shared_chat_ids_by_user_id(self, user_id: str, db: AsyncSession | None = None) -> list[str]:
+        async with get_async_db_context(db) as session:
+            result = await session.execute(select(Chat.id).filter_by(user_id=user_id).filter(Chat.share_id.isnot(None)))
             return list(result.scalars().all())
 
     async def get_chat_ids_by_user_id_and_folder_id(
@@ -1614,7 +1621,7 @@ class ChatTable:
             if filter:
                 query_key = filter.get('query')
                 if query_key:
-                    stmt = stmt.filter(Chat.title.ilike(f'%{query_key}%'))
+                    stmt = stmt.filter(Chat.title.icontains(query_key, autoescape=True))
 
                 order_by = filter.get('order_by')
                 direction = filter.get('direction')
@@ -1646,6 +1653,7 @@ class ChatTable:
                         'title': chat[1],
                         'updated_at': chat[2],
                         'created_at': chat[3],
+                        'archived': True,
                     }
                 )
                 for chat in all_chats
@@ -1684,9 +1692,9 @@ class ChatTable:
         db: AsyncSession | None = None,
     ) -> list[ChatTitleIdResponse]:
         async with get_async_db_context(db) as session:
-            stmt = select(Chat.id, Chat.title, Chat.updated_at, Chat.created_at, Chat.last_read_at).filter_by(
-                user_id=user_id
-            )
+            stmt = select(
+                Chat.id, Chat.title, Chat.updated_at, Chat.created_at, Chat.last_read_at, Chat.archived
+            ).filter_by(user_id=user_id)
             stmt = stmt.where(Chat.meta['internal'].as_boolean().is_not(True))
             if not include_archived:
                 stmt = stmt.filter_by(archived=False)
@@ -1694,7 +1702,9 @@ class ChatTable:
             if filter:
                 query_key = filter.get('query')
                 if query_key:
-                    stmt = stmt.filter(Chat.title.ilike(f'%{query_key}%'))
+                    stmt = stmt.filter(Chat.title.icontains(query_key, autoescape=True))
+                if filter.get('archived') is not None:
+                    stmt = stmt.filter_by(archived=filter['archived'])
 
                 order_by = filter.get('order_by')
                 direction = filter.get('direction')
@@ -1724,6 +1734,7 @@ class ChatTable:
                         'updated_at': chat[2],
                         'created_at': chat[3],
                         'last_read_at': chat[4],
+                        'archived': bool(chat[5]),
                     }
                 )
                 for chat in all_chats
@@ -2064,18 +2075,28 @@ class ChatTable:
         except Exception:
             return False
 
-    async def get_chat_folder_id(self, id: str, user_id: str, db: AsyncSession | None = None) -> str | None:
+    async def get_chat_folder_id(self, id: str, user_id: str | None, db: AsyncSession | None = None) -> str | None:
         """
         Fetch only the folder_id column for a chat, without loading the full
         JSON blob. Returns None if chat doesn't exist or doesn't belong to user.
+        A user_id of None allows anyone's chat.
         """
         try:
             async with get_async_db_context(db) as session:
-                result = await session.execute(select(Chat.folder_id).filter_by(id=id, user_id=user_id))
+                result = await session.execute(
+                    select(Chat.folder_id).filter_by(id=id, **({'user_id': user_id} if user_id else {}))
+                )
                 row = result.first()
                 return row[0] if row else None
         except Exception:
             return None
+
+    async def get_chat_pinned_by_id_and_user_id(
+        self, id: str, user_id: str, db: AsyncSession | None = None
+    ) -> Row | None:
+        async with get_async_db_context(db) as session:
+            result = await session.execute(select(Chat.pinned).filter_by(id=id, user_id=user_id))
+            return result.first()
 
     async def count_unread_by_folder_ids(
         self,
@@ -2285,7 +2306,7 @@ class ChatTable:
         Search chats without loading their bodies, with pagination applied in SQL.
         where adds a condition the chats must also meet.
         """
-        search_text = sanitize_text_for_db(search_text).lower().strip()
+        search_text = sanitize_text_for_db(search_text[:500]).lower().strip()
 
         if not search_text and where is None:
             return await self.get_chat_list_by_user_id(
@@ -2360,14 +2381,15 @@ class ChatTable:
             search_params = {}
             exact_match_clause = None
             if phrase_query:
+                escaped_phrase = phrase_query.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
                 exact_match_clause = or_(
-                    Chat.title.ilike(bindparam('phrase_title_key')),
+                    Chat.title.ilike(bindparam('phrase_title_key'), escape='\\'),
                     text(chat_search_message_content_match_sql(dialect_name, 'phrase_content_key')),
                 )
                 search_params.update(
                     {
-                        'phrase_title_key': f'%{phrase_query}%',
-                        'phrase_content_key': phrase_query,
+                        'phrase_title_key': f'%{escaped_phrase}%',
+                        'phrase_content_key': escaped_phrase,
                     }
                 )
 
@@ -2390,7 +2412,7 @@ class ChatTable:
                     stmt = stmt.filter(exact_match_clause)
 
             # Every tag must match, unless 'none' asks for untagged chats.
-            for tag_id in ['none'] if 'none' in tag_ids else tag_ids:
+            for tag_id in ['none'] if 'none' in tag_ids else limit_search_terms(tag_ids):
                 stmt = stmt.filter(resource_tag_filter('chat', Chat.id, [tag_id]))
 
             if dialect_name == 'postgresql':
@@ -2463,7 +2485,6 @@ class ChatTable:
             stmt = (
                 select(Chat.id, Chat.title, Chat.updated_at, Chat.created_at, Chat.last_read_at)
                 .filter_by(folder_id=folder_id, user_id=user_id)
-                .filter(or_(Chat.pinned == False, Chat.pinned == None))
                 .filter_by(archived=False)
                 .where(Chat.meta['internal'].as_boolean().is_not(True))
             )
@@ -2504,7 +2525,6 @@ class ChatTable:
             stmt = (
                 select(Chat.id, Chat.title, Chat.user_id, Chat.updated_at, Chat.created_at, Chat.last_read_at)
                 .filter_by(folder_id=folder_id)
-                .filter(or_(Chat.pinned == False, Chat.pinned == None))
                 .filter_by(archived=False)
                 .where(Chat.meta['internal'].as_boolean().is_not(True))
             )
@@ -2570,9 +2590,10 @@ class ChatTable:
         if phrase:
 
             def match(key: str, value: str):
+                escaped = value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
                 return or_(
-                    Chat.title.ilike(f'%{value}%'),
-                    text(chat_search_message_content_match_sql(dialect_name, key)).bindparams(**{key: value}),
+                    Chat.title.ilike(f'%{escaped}%', escape='\\'),
+                    text(chat_search_message_content_match_sql(dialect_name, key)).bindparams(**{key: escaped}),
                 )
 
             terms = [term for term in chat_search_terms(phrase) if term != phrase]
@@ -2858,7 +2879,6 @@ class ChatTable:
             stmt = (
                 select(func.count(Chat.id))
                 .filter_by(folder_id=folder_id)
-                .filter(or_(Chat.pinned == False, Chat.pinned == None))
                 .filter_by(archived=False)
                 .where(Chat.meta['internal'].as_boolean().is_not(True))
             )
@@ -2888,8 +2908,6 @@ class ChatTable:
             async with get_async_db_context(db) as session:
                 chat = await session.get(Chat, id)
                 chat.folder_id = folder_id
-                if chat.user_id == user_id:
-                    chat.pinned = False
                 if folder_id is not None:
                     # Folder listings only show unarchived chats, so moving an archived
                     # chat into a folder would otherwise have no visible effect: the chat
@@ -2909,9 +2927,9 @@ class ChatTable:
         db: AsyncSession | None = None,
     ) -> list[ChatTitleIdResponse]:
         async with get_async_db_context(db) as session:
-            stmt = select(Chat.id, Chat.title, Chat.updated_at, Chat.created_at, Chat.last_read_at).filter_by(
-                user_id=user_id
-            )
+            stmt = select(
+                Chat.id, Chat.title, Chat.updated_at, Chat.created_at, Chat.last_read_at, Chat.archived
+            ).filter_by(user_id=user_id)
             stmt = stmt.where(Chat.meta['internal'].as_boolean().is_not(True))
             stmt = stmt.filter(resource_tag_filter('chat', Chat.id, [get_tag_id(tag_name)]))
             stmt = stmt.order_by(Chat.updated_at.desc(), Chat.id)
@@ -2931,6 +2949,7 @@ class ChatTable:
                         'updated_at': chat[2],
                         'created_at': chat[3],
                         'last_read_at': chat[4],
+                        'archived': bool(chat[5]),
                     }
                 )
                 for chat in all_chats

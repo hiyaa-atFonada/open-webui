@@ -9,6 +9,7 @@
 	import footnoteExtension from '$lib/utils/marked/footnote-extension';
 	import citationExtension from '$lib/utils/marked/citation-extension';
 	import { rubyExtension } from '$lib/utils/marked/ruby-extension';
+	import { emptyTaskExtension } from '$lib/utils/marked/empty-task-extension';
 
 	const options = {
 		throwOnError: false
@@ -20,6 +21,7 @@
 	marked.use(footnoteExtension(options));
 	marked.use(colonFenceExtension(options));
 	marked.use(disableSingleTilde);
+	marked.use(emptyTaskExtension);
 	// Also set by RichTextInput, but messages can render before any input mounts.
 	marked.use({ breaks: true });
 	marked.use({
@@ -44,6 +46,7 @@
 	export let messageId = '';
 	export let content;
 	export let done = true;
+	/** @type {{id?: string, name?: string} | null} */
 	export let model = null;
 	export let save = false;
 	export let preview = false;
@@ -55,11 +58,14 @@
 	export let allowEmbeds = false;
 	export let allowHtml = true;
 	export let allowRemoteContent = true;
+	/** @type {((path: string) => void) | null} */
+	export let onOpenPath = null;
 
 	setContext('markdown', {
 		get allowRemoteContent() {
 			return allowRemoteContent;
-		}
+		},
+		lexer
 	});
 
 	export let sourceIds = [];
@@ -86,7 +92,12 @@
 		if (processed === lastParsedContent) return;
 		lastParsedContent = processed;
 
-		tokens = marked.lexer(processed);
+		tokens = lexer(processed);
+	};
+
+	/** @param {string} source */
+	function lexer(source) {
+		const tokens = marked.lexer(source);
 		if (!allowHtml || !allowRemoteContent) {
 			marked.walkTokens(tokens, (token) => {
 				if (
@@ -101,11 +112,12 @@
 				}
 			});
 		}
-	};
+		return tokens;
+	}
 
 	const updateHandler = (content) => {
 		if (content) {
-			if (done) {
+			if (done || !lastContent) {
 				cancelAnimationFrame(pendingUpdate);
 				pendingUpdate = null;
 				parseTokens();
@@ -143,6 +155,7 @@
 		{allowEmbeds}
 		{onTaskClick}
 		{onSourceClick}
+		onOpenPath={allowRemoteContent ? onOpenPath : null}
 		{onToolCallResolved}
 		{onSave}
 		{onUpdate}

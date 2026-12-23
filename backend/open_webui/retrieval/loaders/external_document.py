@@ -4,8 +4,8 @@ from typing import Iterator, List, Union
 from urllib.parse import quote
 
 import requests
-from langchain_core.document_loaders import BaseLoader
-from langchain_core.documents import Document
+from open_webui.env import ENABLE_FORWARD_USER_INFO_HEADERS
+from open_webui.retrieval.loaders.base import BaseLoader, Document
 from open_webui.utils.headers import include_user_info_headers, parse_custom_headers
 
 log = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ class ExternalDocumentLoader(BaseLoader):
 
         headers.update(parse_custom_headers(self.headers, self.user, self.metadata, user_groups=self.user_groups))
 
-        if self.user is not None:
+        if ENABLE_FORWARD_USER_INFO_HEADERS and self.user is not None:
             headers = include_user_info_headers(headers, self.user)
 
         url = self.url

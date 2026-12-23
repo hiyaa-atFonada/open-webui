@@ -2,6 +2,7 @@
 	import '$lib/utils/codemirror';
 	import { getContext } from 'svelte';
 	import { copyToClipboard } from '$lib/utils';
+	import { announce } from '$lib/utils/announce';
 	import { basicSetup, EditorView } from 'codemirror';
 	import { Compartment, EditorState, type Text } from '@codemirror/state';
 	import { keymap, type ViewUpdate } from '@codemirror/view';
@@ -64,6 +65,13 @@
 	export let onClose: () => void = () => {};
 
 	const i18n = getContext<any>('i18n');
+	// Dynamic keys for i18next-parser.
+	// $i18n.t('{{count}} removal')
+	// $i18n.t('{{count}} removals')
+	// $i18n.t('{{count}} addition')
+	// $i18n.t('{{count}} additions')
+	// $i18n.t('{{count}} line')
+	// $i18n.t('{{count}} lines')
 	let session: {
 		original: string;
 		proposal: string;
@@ -201,6 +209,7 @@
 		if (success) {
 			copied = { side, text };
 			error = '';
+			announce($i18n.t('Copied'));
 		} else error = $i18n.t('Could not copy to clipboard. Please try again.');
 	};
 	const preventSave = (event: KeyboardEvent) => {
@@ -586,7 +595,7 @@
 								type="button"
 								class="secondary"
 								disabled={!chunkCount}
-								aria-label={$i18n.t('Copy change to proposal')}
+								aria-label={`${$i18n.t('Original')}: ${$i18n.t('Copy change to proposal')}`}
 								title={$i18n.t('Copy change to proposal')}
 								on:click={() => copy('to-proposal')}>{$i18n.t('Original')} →</button
 							>
@@ -594,7 +603,7 @@
 								type="button"
 								class="secondary"
 								disabled={!chunkCount}
-								aria-label={$i18n.t('Copy change to original')}
+								aria-label={`${$i18n.t('Proposed revision')}: ${$i18n.t('Copy change to original')}`}
 								title={$i18n.t('Copy change to original')}
 								on:click={() => copy('to-working')}>← {$i18n.t('Proposed revision')}</button
 							>

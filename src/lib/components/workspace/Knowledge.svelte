@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { withListFocus } from '$lib/utils/listFocus';
 	import type { WorkspaceContext } from '$lib/types';
 	import { getPageContext } from '$lib/utils/page';
@@ -176,7 +177,7 @@
 		if (!loaded) return;
 
 		reset();
-		getKnowledgeOwners(localStorage.token)
+		getKnowledgeOwners(getAccessToken())
 			.then((res) => (owners = res))
 			.catch(() => {});
 		await getItemsPage();
@@ -190,7 +191,7 @@
 
 		itemsLoading = true;
 		const res = await searchKnowledgeBases(
-			localStorage.token,
+			getAccessToken(),
 			query,
 			filters.viewOption,
 			page,
@@ -234,7 +235,7 @@
 	const deleteHandler = async (item: KnowledgeListItem | null) => {
 		if (!item) return;
 
-		const res = await deleteKnowledgeById(localStorage.token, item.id).catch((e) => {
+		const res = await deleteKnowledgeById(getAccessToken(), item.id).catch((e) => {
 			toast.error(`${e}`);
 		});
 
@@ -254,7 +255,7 @@
 
 	const exportHandler = async (item: KnowledgeListItem) => {
 		try {
-			const blob = await exportKnowledgeById(localStorage.token, item.id);
+			const blob = await exportKnowledgeById(getAccessToken(), item.id);
 			if (blob) {
 				const url = URL.createObjectURL(blob);
 				const a = document.createElement('a');
@@ -367,11 +368,20 @@
 
 	<div bind:this={listElement} class="space-y-0">
 		<div class="flex h-8 w-full items-center gap-2 pb-1">
+			<div class="sr-only" aria-live="polite" aria-atomic="true">
+				{#if hasFilters && total !== null}
+					{total === 0
+						? $i18n.t('No knowledge found')
+						: total === 1
+							? $i18n.t('1 item')
+							: $i18n.t('{{count}} items', { count: total })}
+				{/if}
+			</div>
 			<!-- The same search as the Tasks and Chats lists. -->
 			<label
 				class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
 			>
-				<Icon name="search" size={14} class="shrink-0" />
+				<Icon name="search" class="size-3.5 shrink-0" />
 				<input
 					bind:this={searchInput}
 					class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
@@ -404,13 +414,17 @@
 			</div>
 		</div>
 
-		<FilterChips sections={filterSections} onOpen={() => filterMenu?.open()} />
+		<FilterChips
+			sections={filterSections}
+			onOpen={() => filterMenu?.open()}
+			onClear={() => filterMenu?.focus()}
+		/>
 
 		{#if items !== null && total !== null}
 			{#if (items ?? []).length !== 0}
 				<div class="@container">
 					<div
-						class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-6 text-xs text-base-500 dark:text-base-400"
+						class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_auto] @max-[36rem]:gap-x-2 min-h-6 text-xs text-base-500 dark:text-base-400"
 					>
 						<button
 							class="flex min-w-0 flex-1 items-center gap-1 py-0.5 text-start"
@@ -450,7 +464,7 @@
 						{#each items as item}
 							{@const metaPreview = getKnowledgeMetaPreview(item)}
 							<div
-								class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-12 rounded-lg py-1.5 hover:bg-base-1000/[0.03] dark:hover:bg-base-0/[0.03] group cursor-pointer text-start"
+								class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_auto] @max-[36rem]:gap-x-2 min-h-12 rounded-lg py-1.5 hover:bg-base-1000/[0.03] dark:hover:bg-base-0/[0.03] group cursor-pointer text-start"
 								role="presentation"
 								on:click={(e) => {
 									if (shouldIgnoreRowClick(e.target)) return;
@@ -544,7 +558,7 @@
 										className="flex size-6 shrink-0 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 										resource={{ resource_type: 'knowledge', resource_id: item.id }}
 									/>
-									{#if item?.write_access || $user?.role === 'admin'}
+									{#if item?.write_access}
 										<div class="flex shrink-0 flex-row items-center self-center">
 											<ItemMenu
 												onComment={(request) => (comments = request)}

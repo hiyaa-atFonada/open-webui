@@ -53,7 +53,10 @@ _SAFE_METADATA_KEY_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$')
 def _escape_milvus_string(value: str) -> str:
     if not isinstance(value, str):
         raise TypeError(f'Expected str, got {type(value).__name__}')
-    return value.replace('\\', '\\\\').replace("'", "\\'")
+    escaped = value.replace('\\', '\\\\').replace("'", "\\'")
+    if MILVUS_URI.endswith('.db'):
+        escaped = escaped.replace('\n', '\\n').replace('\r', '\\r')
+    return escaped
 
 
 def _milvus_literal(value: Any) -> str:
@@ -413,6 +416,14 @@ class MilvusClient(VectorDBBase):
         collection_name = collection_name.replace('-', '_')
         return self.client.has_collection(collection_name=f'{self.collection_prefix}_{collection_name}')
 
+    def list_collections(self) -> list[str]:
+        prefix = f'{self.collection_prefix}_'
+        return [
+            collection_name_full[len(prefix) :]
+            for collection_name_full in self.client.list_collections()
+            if collection_name_full.startswith(prefix) and not collection_name_full.endswith(BM25_STAGING_SUFFIX)
+        ]
+
     def delete_collection(self, collection_name: str):
         # Delete the collection based on the collection name.
         collection_name = collection_name.replace('-', '_')
@@ -430,6 +441,8 @@ class MilvusClient(VectorDBBase):
         kwargs = {}
         if filter:
             kwargs['filter'] = ' and '.join(_metadata_exprs(filter))
+        if MILVUS_URI.endswith('.db'):
+            self.client.load_collection(collection_name=f'{self.collection_prefix}_{collection_name}')
         # For some index types like IVF_FLAT, search params like nprobe can be set.
         # Example: search_params = {"nprobe": 10} if using IVF_FLAT
         # For simplicity, not adding configurable search_params here, but could be extended.
@@ -498,7 +511,10 @@ class MilvusClient(VectorDBBase):
         filter_expressions = []
         for key, value in filter.items():
             if isinstance(value, str):
-                filter_expressions.append(f'metadata["{key}"] == "{value}"')
+                if MILVUS_URI.endswith('.db'):
+                    filter_expressions.append(f"metadata['{key}'] == '{_escape_milvus_string(value)}'")
+                else:
+                    filter_expressions.append(f'metadata["{key}"] == "{value}"')
             else:
                 filter_expressions.append(f'metadata["{key}"] == {value}')
 
@@ -656,7 +672,12 @@ class MilvusClient(VectorDBBase):
             )
         elif filter:
             filter_string = ' && '.join(
-                [f'metadata["{key}"] == {JSONCodec.dumps(value)}' for key, value in filter.items()]
+                [
+                    f"metadata['{key}'] == '{_escape_milvus_string(value)}'"
+                    if MILVUS_URI.endswith('.db') and isinstance(value, str)
+                    else f'metadata["{key}"] == {JSONCodec.dumps(value)}'
+                    for key, value in filter.items()
+                ]
             )
             log.info(
                 'Deleting items by filter from %s_%s. Filter: %s',

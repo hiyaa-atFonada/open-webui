@@ -3,6 +3,7 @@
 	import type { Writable } from 'svelte/store';
 	import type { i18n as I18n } from 'i18next';
 	import { v4 as uuidv4 } from 'uuid';
+	import { mobile } from '$lib/stores';
 	import Plus from '$lib/components/icons/Plus.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 	const i18n = getContext<Writable<I18n>>('i18n');
@@ -59,7 +60,7 @@
 	};
 
 	const focusNew = (node: HTMLInputElement, empty: boolean) => {
-		if (empty) node.focus();
+		if (empty && !$mobile) node.focus();
 	};
 </script>
 
@@ -155,7 +156,6 @@
 		class={compact
 			? 'flex w-fit items-center gap-1.5 whitespace-nowrap py-1 text-xs text-base-500 hover:text-base-700 dark:text-base-400 dark:hover:text-base-300 disabled:opacity-40'
 			: 'mt-1 mb-5 flex w-full items-center justify-center gap-2 text-center'}
-		aria-label={$i18n.t('Add Custom Parameter')}
 		title={$i18n.t('Add Custom Parameter')}
 		disabled={Object.hasOwn(value ?? {}, '')}
 		on:click={() => {

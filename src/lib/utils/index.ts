@@ -915,74 +915,88 @@ const extractOpenAIMessageContent = (message): string => {
 
 const convertOpenAIMessages = (convo) => {
 	// Unpack the OpenAI message map into our chat shape. Moving day for conversations.
-	const mapping = convo['mapping'];
-	const messages = [];
-	let currentId = '';
-	let lastId = null;
+	const mapping = convo['mapping'] ?? {};
+	const history: { currentId: string; messages: Record<string, Record<string, any>> } = {
+		currentId: '',
+		messages: {}
+	};
 	const uniqueModels = new Set<string>();
+	const visitedNodeIds = new Set<string>();
+	let lastMessageId = '';
 
-	for (const message_id in mapping) {
-		const message = mapping[message_id];
-		currentId = message_id;
-		try {
-			if (
-				messages.length == 0 &&
-				(message['message'] == null ||
-					(message['message']['content']['parts']?.[0] == '' &&
-						message['message']['content']['text'] == null))
-			) {
-				// Skip chat messages with no content
-				continue;
-			} else {
-				const role = message['message']?.['author']?.['role'];
-				// Skip system and tool messages — they don't map to user/assistant
-				if (role === 'system' || role === 'tool') {
-					continue;
-				}
+	const stack: Array<[string, string | null]> = [];
+	const rootIds = Object.keys(mapping).filter((nodeId) => {
+		const parentId = mapping[nodeId]?.['parent'];
+		return !parentId || !mapping[parentId];
+	});
+	for (let i = rootIds.length - 1; i >= 0; i--) {
+		stack.push([rootIds[i], null]);
+	}
 
-				const model = message['message']?.['metadata']?.['model_slug'] || 'gpt-3.5-turbo';
-				const timestamp = message['message']?.['create_time']
-					? Math.floor(message['message']['create_time'])
-					: undefined;
+	while (stack.length > 0) {
+		const [nodeId, parentId] = stack.pop()!;
+		if (visitedNodeIds.has(nodeId)) continue;
+		const node = mapping[nodeId];
+		if (!node) continue;
+		visitedNodeIds.add(nodeId);
 
-				const new_chat: Record<string, any> = {
-					id: message_id,
-					parentId: lastId,
-					childrenIds: message['children'] || [],
-					role: role !== 'user' ? 'assistant' : 'user',
-					content: extractOpenAIMessageContent(message['message']),
-					model,
-					done: true,
-					context: null,
-					...(timestamp !== undefined && { timestamp })
-				};
+		let nextParentId = parentId;
+		const message = node['message'];
+		const role = message?.['author']?.['role'];
+		const isHidden = message?.['metadata']?.['is_visually_hidden_from_conversation'];
+		const recipient = message?.['recipient'];
+		const isChatMessage =
+			!isHidden &&
+			(role === 'user' || (role === 'assistant' && (!recipient || recipient === 'all')));
+		const content = isChatMessage ? extractOpenAIMessageContent(message) : '';
 
-				if (role !== 'user') {
-					uniqueModels.add(model);
-				}
+		if (content.trim() !== '') {
+			const model = message['metadata']?.['model_slug'] || 'gpt-3.5-turbo';
+			const timestamp = message['create_time'] ? Math.floor(message['create_time']) : undefined;
 
-				messages.push(new_chat);
-				lastId = currentId;
+			history.messages[nodeId] = {
+				id: nodeId,
+				parentId,
+				childrenIds: [],
+				role,
+				content,
+				model,
+				done: true,
+				context: null,
+				...(timestamp !== undefined && { timestamp })
+			};
+
+			if (role === 'assistant') {
+				uniqueModels.add(model);
 			}
-		} catch (error) {
-			console.log('Error with', message, '\nError:', error);
+
+			if (parentId !== null) {
+				history.messages[parentId].childrenIds.push(nodeId);
+			}
+			lastMessageId = nodeId;
+			nextParentId = nodeId;
+		}
+
+		if (nodeId === convo['current_node'] && nextParentId !== null) {
+			history.currentId = nextParentId;
+		}
+
+		const children = node['children'];
+		if (Array.isArray(children)) {
+			for (let i = children.length - 1; i >= 0; i--) {
+				stack.push([children[i], nextParentId]);
+			}
 		}
 	}
 
-	// Fix up the last message's childrenIds to be empty (it's the leaf node in our
-	// linear chain regardless of what the original tree structure had)
-	if (messages.length > 0) {
-		messages[messages.length - 1].childrenIds = [];
+	if (!history.currentId) {
+		history.currentId = lastMessageId;
 	}
 
-	const history: Record<PropertyKey, (typeof messages)[number]> = {};
-	messages.forEach((obj) => (history[obj.id] = obj));
+	const messages = createMessagesList(history, history.currentId);
 
 	const chat = {
-		history: {
-			currentId: currentId,
-			messages: history // Need to convert this to not a list and instead a json object
-		},
+		history,
 		models: uniqueModels.size > 0 ? [...uniqueModels] : ['gpt-3.5-turbo'],
 		messages: messages,
 		options: {},
@@ -1058,6 +1072,15 @@ export const isRasterImageContentType = (contentType: string | null | undefined)
 	return baseContentType.startsWith('image/') && baseContentType !== 'image/svg+xml';
 };
 
+/** The model capability that lets a file of this type be sent as is; .ts source files can arrive as video/mp2t. */
+export const getMediaCapability = (contentType: string | null | undefined) => {
+	const baseContentType = (contentType ?? '').split(';')[0].trim().toLowerCase();
+	if (baseContentType.startsWith('audio/')) return 'audio_input';
+	if (['video/mp4', 'video/mpeg', 'video/quicktime', 'video/webm'].includes(baseContentType))
+		return 'video_input';
+	return null;
+};
+
 export const isValidHttpUrl = (string: string) => {
 	let url;
 
@@ -1099,6 +1122,69 @@ export const removeEmojis = (str: string) => {
 
 	// Replace emojis with an empty string
 	return str.replace(emojiRegex, '');
+};
+
+const nativeEmojiUrls = new Map<string, string | null>();
+let emojiCanvasContext: CanvasRenderingContext2D | null = null;
+
+// Draws the emoji off-screen with the page font and returns the drawn pixels, cropped
+// to the glyph, as an image URL; null when it comes out as tofu, an outline or split
+// parts. An image rather than live text because browsers place colour emoji text
+// differently at small sizes, so a frame measured here would not fit there.
+export const getNativeEmojiUrl = (emoji: string) => {
+	if (nativeEmojiUrls.has(emoji)) return nativeEmojiUrls.get(emoji);
+
+	if (!emojiCanvasContext) {
+		const canvas = document.createElement('canvas');
+		// Two ems each way at Twemoji's 36px, in device pixels so the image stays sharp.
+		canvas.width = canvas.height = 72 * devicePixelRatio;
+		emojiCanvasContext = canvas.getContext('2d', { willReadFrequently: true });
+		if (!emojiCanvasContext) return null;
+		emojiCanvasContext.font = `${canvas.width / 2}px ${getComputedStyle(document.body).fontFamily}`;
+	}
+
+	const ctx = emojiCanvasContext;
+	const size = ctx.canvas.width;
+
+	ctx.clearRect(0, 0, size, size);
+	// Half an em in from the left, baseline half an em up from the bottom: the glyph fits whole.
+	ctx.fillText(emoji, size / 4, (size * 3) / 4);
+
+	const pixels = ctx.getImageData(0, 0, size, size).data;
+	let coloured = false;
+	let minX = size;
+	let minY = size;
+	let maxX = -1;
+	let maxY = -1;
+	for (let i = 0; i < pixels.length; i += 4) {
+		if (pixels[i + 3] === 0) continue;
+
+		const x = (i / 4) % size;
+		const y = Math.floor(i / 4 / size);
+		minX = Math.min(minX, x);
+		minY = Math.min(minY, y);
+		maxX = Math.max(maxX, x);
+		maxY = Math.max(maxY, y);
+
+		if (pixels[i] !== pixels[i + 1] || pixels[i + 1] !== pixels[i + 2]) coloured = true;
+	}
+
+	let url: string | null = null;
+	if (
+		coloured &&
+		Math.round(ctx.measureText(emoji).width) <= Math.round(ctx.measureText('😀').width)
+	) {
+		const crop = document.createElement('canvas');
+		crop.width = maxX - minX + 1;
+		crop.height = maxY - minY + 1;
+		crop
+			.getContext('2d')
+			?.drawImage(ctx.canvas, minX, minY, crop.width, crop.height, 0, 0, crop.width, crop.height);
+		url = crop.toDataURL();
+	}
+
+	nativeEmojiUrls.set(emoji, url);
+	return url;
 };
 
 export const removeFormattings = (str: string) => {
@@ -1493,7 +1579,7 @@ export const getWeekday = () => {
 	return weekdays[date.getDay()];
 };
 
-/** A message a sub-agent, timer, background process or another chat started a reply with. */
+/** A message a subagent, timer, background process or another chat started a reply with. */
 export const isInternalMessage = (message: any): boolean =>
 	message?.meta?.internal === true &&
 	['subagent', 'timer', 'process', 'message'].includes(message.meta.type);
@@ -1811,8 +1897,8 @@ export const nameToId = (name: string): string => {
 };
 
 export const extractInputVariables = (text: string): Record<string, any> => {
-	const regex = /{{\s*([^|}\s]+)\s*\|\s*([^}]+)\s*}}/g;
-	const regularRegex = /{{\s*([^|}\s]+)\s*}}/g;
+	const regex = /{{\s*([^|{}\s]+)\s*\|([^{}]+)}}/g;
+	const regularRegex = /{{\s*([^|{}\s]+)\s*}}/g;
 	const variables: Record<string, any> = {};
 	let match;
 	// Use exec() loop instead of matchAll() for better compatibility
@@ -1877,9 +1963,7 @@ export const splitProperties = (str: string, delimiter: string): string[] => {
 		current += char;
 	}
 
-	if (current.trim()) {
-		result.push(current.trim());
-	}
+	result.push(current.trim());
 
 	return result;
 };
@@ -2417,6 +2501,17 @@ export const renderMermaidDiagram = async (
 			throw new Error('External resource loading is disabled for rendered diagrams');
 		}
 
+		if (diagram.type === 'eventmodeling') {
+			// Diagrams of this type share one db, so keep its original getState.
+			const getState = (diagram.db.originalGetState ??= diagram.db.getState);
+			diagram.db.getState = () => {
+				const state = getState();
+				for (const box of state.boxes) {
+					box.text = DOMPurify.sanitize(box.text, { ALLOWED_TAGS: [] });
+				}
+				return state;
+			};
+		}
 		const { svg } = await mermaid.render(id, code);
 		return sanitizeSvg(svg);
 	} finally {
@@ -2467,14 +2562,14 @@ export const renderVegaVisualization = async (spec: string, lang: string = '', i
 
 export const getCodeBlockContents = (content: string): object => {
 	// Strip thinking/reasoning and other detail blocks before extracting code
-	// to prevent code inside <details type="reasoning"> from being treated as artifacts
+	// to prevent code inside <details type="reasoning"> from being previewed
 	content = removeAllDetails(content);
 
 	const codeBlockContents = content.match(/```[\s\S]*?```/g);
 
 	let codeBlocks = [];
 
-	// Each HTML block starts an artifact; subsequent CSS and JS join the most recent group.
+	// Each HTML block starts a preview; subsequent CSS and JS join the most recent group.
 	let htmlGroups: Array<{ html: string; css: string; js: string }> = [];
 
 	const initDefaultGroup = () => {
@@ -2615,12 +2710,14 @@ export function commentLink(
 	return resourceLink(comment.resource_type, comment.resource_id, query);
 }
 
-// The page of a chat, note, task or workspace item, with any extra query.
+// The page of a chat, note, task, canvas, artifact or workspace item, with any extra query.
 export function resourceLink(type: string, id: string, query = new URLSearchParams()) {
 	let path = '/';
 	if (type === 'chat') path = `/c/${encodeURIComponent(id)}`;
 	if (type === 'note') path = `/notes/${encodeURIComponent(id)}`;
 	if (type === 'task') path = `/tasks/${encodeURIComponent(id)}`;
+	if (type === 'canvas') path = `/canvases/${encodeURIComponent(id)}`;
+	if (type === 'artifact') path = `/artifacts/${encodeURIComponent(id)}`;
 	if (['model', 'skill', 'tool'].includes(type)) {
 		path = `/workspace/${type}s/edit`;
 		query.set('id', id);
@@ -2647,13 +2744,121 @@ export const getChangedKeys = (
 // A catalog.openwebui.com logo, embedded once so avatars never load it from the catalog. It sits on a white rounded
 // square, so black logos show in both themes. SVG, PNG, JPEG or WebP; undefined if it can't be fetched.
 export const catalogLogoImage = async (url: string) => {
-	const logo = await fetch(url)
+	const logo = await fetch(url, { cache: 'no-store' })
 		.then((res) => (res.ok ? res.blob() : null))
 		.catch(() => null);
 	if (!logo) return undefined;
-	const toBase64 = (bytes: Uint8Array) =>
-		btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
-	const logoData = `data:${logo.type};base64,${toBase64(new Uint8Array(await logo.arrayBuffer()))}`;
-	const tile = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#fff"/><image x="6" y="6" width="20" height="20" href="${logoData}"/></svg>`;
-	return `data:image/svg+xml;base64,${toBase64(new TextEncoder().encode(tile))}`;
+
+	const size = 128;
+	const logoSize = 80;
+	let source = logo;
+	if (logo.type.split(';')[0].trim().toLowerCase() === 'image/svg+xml') {
+		const doc = new DOMParser().parseFromString(await logo.text(), 'image/svg+xml');
+		if (doc.querySelector('parsererror')) return undefined;
+		const svg = doc.documentElement;
+		const viewBox = (svg.getAttribute('viewBox') ?? '')
+			.trim()
+			.split(/[\s,]+/)
+			.map(Number);
+		if (viewBox.length === 4 && viewBox.every(Number.isFinite)) {
+			if (viewBox[2] <= 0 || viewBox[3] <= 0) return undefined;
+			const scale = Math.min(logoSize / viewBox[2], logoSize / viewBox[3]);
+			svg.setAttribute('width', String(Math.max(1, viewBox[2] * scale)));
+			svg.setAttribute('height', String(Math.max(1, viewBox[3] * scale)));
+		} else {
+			for (const attr of ['width', 'height']) {
+				const value = svg.getAttribute(attr)?.trim();
+				if (!value || value.includes('%')) svg.setAttribute(attr, String(logoSize));
+			}
+		}
+		source = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' });
+	}
+
+	const objectUrl = URL.createObjectURL(source);
+	try {
+		const img = new Image();
+		img.src = objectUrl;
+		const loaded = await img.decode().then(
+			() => true,
+			() => false
+		);
+		if (!loaded || !img.naturalWidth || !img.naturalHeight) return undefined;
+
+		const canvas = document.createElement('canvas');
+		canvas.width = canvas.height = size;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return undefined;
+
+		ctx.fillStyle = '#fff';
+		ctx.beginPath();
+		ctx.roundRect(0, 0, size, size, size / 4);
+		ctx.fill();
+		const scale = Math.min(logoSize / img.naturalWidth, logoSize / img.naturalHeight);
+		const drawWidth = img.naturalWidth * scale;
+		const drawHeight = img.naturalHeight * scale;
+		ctx.drawImage(img, (size - drawWidth) / 2, (size - drawHeight) / 2, drawWidth, drawHeight);
+		return canvas.toDataURL('image/png');
+	} finally {
+		URL.revokeObjectURL(objectUrl);
+	}
+};
+
+export const autoResizeTextarea = (textarea: HTMLTextAreaElement) => {
+	const scrolledAncestors: { element: HTMLElement; top: number }[] = [];
+	let parent = textarea.parentElement;
+	while (parent) {
+		if (parent.scrollTop > 0) {
+			scrolledAncestors.push({ element: parent, top: parent.scrollTop });
+		}
+		parent = parent.parentElement;
+	}
+
+	textarea.style.height = '';
+	const height = textarea.scrollHeight;
+	if (height > 0) {
+		textarea.style.height = `${height}px`;
+	}
+
+	for (const { element, top } of scrolledAncestors) {
+		if (element.scrollTop !== top) element.scrollTop = top;
+	}
+};
+
+// Simple CSV parser that handles quoted fields
+export const parseCsv = (text: string, delimiter: string): string[][] => {
+	const rows: string[][] = [];
+	let row: string[] = [];
+	let field = '';
+	let inQuotes = false;
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i];
+		if (inQuotes) {
+			if (ch === '"') {
+				if (text[i + 1] === '"') {
+					field += '"';
+					i++;
+				} else {
+					inQuotes = false;
+				}
+			} else {
+				field += ch;
+			}
+		} else if (ch === '"' && field.trim() === '') {
+			inQuotes = true;
+		} else if (ch === delimiter) {
+			row.push(field);
+			field = '';
+		} else if (ch === '\n' || (ch === '\r' && text[i + 1] === '\n')) {
+			if (ch === '\r') i++;
+			row.push(field);
+			field = '';
+			rows.push(row);
+			row = [];
+		} else {
+			field += ch;
+		}
+	}
+	row.push(field);
+	rows.push(row);
+	return rows;
 };

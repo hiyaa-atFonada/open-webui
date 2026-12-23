@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { resolveLocalizedResource, resolveLocalizedFunction } from '$lib/utils/localizedContent';
 	import { functions as localizedFunctions } from '$lib/stores';
 	import { getContext, onDestroy, onMount, tick } from 'svelte';
@@ -186,7 +187,7 @@
 	const loadImageModels = async () => {
 		if (!showImageGenerationButton) return;
 		if ($_imageModels === null) {
-			_imageModels.set(await getImageModels(localStorage.token).catch(() => []));
+			_imageModels.set(await getImageModels(getAccessToken()).catch(() => []));
 		}
 		// A pick the user can no longer use (removed or restricted by an admin) falls back to the default.
 		if (selectedImageModelId && !($_imageModels ?? []).some((m) => m.id === selectedImageModelId)) {
@@ -197,7 +198,7 @@
 	const loadVideoModels = async () => {
 		if (!showVideoGenerationButton) return;
 		if ($_videoModels === null) {
-			_videoModels.set(await getVideoModels(localStorage.token).catch(() => []));
+			_videoModels.set(await getVideoModels(getAccessToken()).catch(() => []));
 		}
 		// A pick the user can no longer use (removed or restricted by an admin) falls back to the default.
 		if (selectedVideoModelId && !($_videoModels ?? []).some((m) => m.id === selectedVideoModelId)) {
@@ -256,7 +257,7 @@
 	};
 
 	const getMachineSkillItems = async (): Promise<MachineSkill[]> => {
-		const target = resolveMachineTarget($selectedMachineId, $machines ?? [], localStorage.token, {
+		const target = resolveMachineTarget($selectedMachineId, $machines ?? [], getAccessToken(), {
 			chatId: $chatId || null,
 			modelId: selectedModels[0] ?? null
 		});
@@ -271,7 +272,7 @@
 		searchedToolQuery = query;
 
 		if ($_tools === null) {
-			await _tools.set(await getTools(localStorage.token));
+			await _tools.set(await getTools(getAccessToken()));
 		}
 		if (requestId !== toolRequestId) return;
 		setTools($_tools, q);
@@ -283,7 +284,7 @@
 		searchedSkillQuery = query;
 
 		if ($_skills === null) {
-			await _skills.set(await getSkills(localStorage.token));
+			await _skills.set(await getSkills(getAccessToken()));
 		}
 		if (requestId !== skillRequestId) return;
 		const machineItems = await getMachineSkillItems();
@@ -672,6 +673,7 @@
 {:else if tab === 'tools' && tools}
 	<div class="flex min-h-0 flex-col gap-0.5 overflow-hidden" in:fly={{ x: 20, duration: 150 }}>
 		<div
+			role="menu"
 			class="flex shrink-0 items-center rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
 		>
 			<button
@@ -709,9 +711,22 @@
 			{/if}
 		</div>
 
+		<div class="sr-only" aria-live="polite" aria-atomic="true">
+			{#if toolQuery.trim() && toolQuery === searchedToolQuery && tools !== null}
+				{toolIds.length === 0
+					? $i18n.t('No tools found')
+					: toolIds.length === 1
+						? $i18n.t('1 item')
+						: $i18n.t('{{count}} items', { count: toolIds.length })}
+			{/if}
+		</div>
 		<SearchInput bind:value={toolQuery} placeholder={$i18n.t('Search tools')} />
 
-		<div class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin">
+		<div
+			role={toolIds.length ? 'menu' : undefined}
+			aria-label={$i18n.t('Tools')}
+			class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin"
+		>
 			{#if toolIds.length === 0}
 				<div class="text-center text-xs text-base-500 py-3">{$i18n.t('No tools found')}</div>
 			{:else}
@@ -794,11 +809,11 @@
 													const provider = `mcp:${serverId}`;
 
 													try {
-														await deleteOAuthSession(localStorage.token, provider);
+														await deleteOAuthSession(getAccessToken(), provider);
 														toast.success($i18n.t('OAuth session disconnected'));
 
 														// Refresh tools to update authenticated state
-														_tools.set(await getTools(localStorage.token));
+														_tools.set(await getTools(getAccessToken()));
 														selectedToolIds = selectedToolIds.filter((id) => id !== toolId);
 														await init();
 													} catch (err) {
@@ -846,27 +861,42 @@
 	</div>
 {:else if tab === 'skills' && skills}
 	<div class="flex min-h-0 flex-col gap-0.5 overflow-hidden" in:fly={{ x: 20, duration: 150 }}>
-		<button
-			role="menuitem"
-			class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
-			on:click={() => {
-				skillQuery = '';
-				tab = '';
-			}}
-		>
-			<ChevronLeft />
+		<div role="menu" class="shrink-0">
+			<button
+				role="menuitem"
+				class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
+				on:click={() => {
+					skillQuery = '';
+					tab = '';
+				}}
+			>
+				<ChevronLeft />
 
-			<div class="flex items-center w-full justify-between">
-				<div>
-					{$i18n.t('Skills')}
-					<span class="ms-0.5 text-base-500">{skillIds.length}</span>
+				<div class="flex items-center w-full justify-between">
+					<div>
+						{$i18n.t('Skills')}
+						<span class="ms-0.5 text-base-500">{skillIds.length}</span>
+					</div>
 				</div>
-			</div>
-		</button>
+			</button>
+		</div>
 
+		<div class="sr-only" aria-live="polite" aria-atomic="true">
+			{#if skillQuery.trim() && skillQuery === searchedSkillQuery && skills !== null}
+				{skillIds.length === 0
+					? $i18n.t('No skills found')
+					: skillIds.length === 1
+						? $i18n.t('1 item')
+						: $i18n.t('{{count}} items', { count: skillIds.length })}
+			{/if}
+		</div>
 		<SearchInput bind:value={skillQuery} placeholder={$i18n.t('Search skills')} />
 
-		<div class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin">
+		<div
+			role={skillIds.length ? 'menu' : undefined}
+			aria-label={$i18n.t('Skills')}
+			class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin"
+		>
 			{#if skillIds.length === 0}
 				<div class="text-center text-xs text-base-500 py-3">{$i18n.t('No skills found')}</div>
 			{:else}
@@ -925,30 +955,47 @@
 	</div>
 {:else if tab === 'image'}
 	<div class="flex min-h-0 flex-col gap-0.5 overflow-hidden" in:fly={{ x: 20, duration: 150 }}>
-		<button
-			role="menuitem"
-			class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
-			on:click={() => {
-				imageModelQuery = '';
-				tab = '';
-			}}
-		>
-			<ChevronLeft />
+		<div role="menu" class="shrink-0">
+			<button
+				role="menuitem"
+				class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
+				on:click={() => {
+					imageModelQuery = '';
+					tab = '';
+				}}
+			>
+				<ChevronLeft />
 
-			<div class="flex items-center w-full justify-between">
-				<div>
-					{$i18n.t('Image model')}
-					<span class="ms-0.5 text-base-500">{imageModelOptions.length}</span>
+				<div class="flex items-center w-full justify-between">
+					<div>
+						{$i18n.t('Image model')}
+						<span class="ms-0.5 text-base-500">{imageModelOptions.length}</span>
+					</div>
 				</div>
-			</div>
-		</button>
+			</button>
+		</div>
 
+		<div class="sr-only" aria-live="polite" aria-atomic="true">
+			{#if imageModelQuery.trim()}
+				{imageModelGroups.reduce((n, [, models]) => n + models.length, 0) === 0
+					? $i18n.t('No image models found')
+					: imageModelGroups.reduce((n, [, models]) => n + models.length, 0) === 1
+						? $i18n.t('1 item')
+						: $i18n.t('{{count}} items', {
+								count: imageModelGroups.reduce((n, [, models]) => n + models.length, 0)
+							})}
+			{/if}
+		</div>
 		{#if imageModelOptions.length > 6}
 			<SearchInput bind:value={imageModelQuery} placeholder={$i18n.t('Search image models')} />
 		{/if}
 
 		<div class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin">
-			<div class="flex flex-col gap-0.5" role="group" aria-label={$i18n.t('Image model')}>
+			<div
+				class="flex flex-col gap-0.5"
+				role={imageModelGroups.length || !imageModelQuery.trim() ? 'menu' : 'group'}
+				aria-label={$i18n.t('Image model')}
+			>
 				{#if !imageModelQuery.trim()}
 					<button
 						type="button"
@@ -1014,30 +1061,36 @@
 	</div>
 {:else if tab === 'video'}
 	<div class="flex min-h-0 flex-col gap-0.5 overflow-hidden" in:fly={{ x: 20, duration: 150 }}>
-		<button
-			role="menuitem"
-			class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
-			on:click={() => {
-				videoModelQuery = '';
-				tab = '';
-			}}
-		>
-			<ChevronLeft />
+		<div role="menu" class="shrink-0">
+			<button
+				role="menuitem"
+				class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
+				on:click={() => {
+					videoModelQuery = '';
+					tab = '';
+				}}
+			>
+				<ChevronLeft />
 
-			<div class="flex items-center w-full justify-between">
-				<div>
-					{$i18n.t('Video model')}
-					<span class="ms-0.5 text-base-500">{videoModelOptions.length}</span>
+				<div class="flex items-center w-full justify-between">
+					<div>
+						{$i18n.t('Video model')}
+						<span class="ms-0.5 text-base-500">{videoModelOptions.length}</span>
+					</div>
 				</div>
-			</div>
-		</button>
+			</button>
+		</div>
 
 		{#if videoModelOptions.length > 6}
 			<SearchInput bind:value={videoModelQuery} placeholder={$i18n.t('Search video models')} />
 		{/if}
 
 		<div class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin">
-			<div class="flex flex-col gap-0.5" role="group" aria-label={$i18n.t('Video model')}>
+			<div
+				class="flex flex-col gap-0.5"
+				role={videoModelGroups.length || !videoModelQuery.trim() ? 'menu' : 'group'}
+				aria-label={$i18n.t('Video model')}
+			>
 				{#if !videoModelQuery.trim()}
 					<button
 						type="button"

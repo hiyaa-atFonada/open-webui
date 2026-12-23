@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onDestroy, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
-	import { folders, mobile, settings, tags } from '$lib/stores';
+	import { folders, mobile, settings, tags, user } from '$lib/stores';
+	import type { FolderDetails } from '$lib/stores/folderStates';
 	import { copyToClipboard } from '$lib/utils';
 	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
 	import DropdownSub from '$lib/components/common/DropdownSub.svelte';
@@ -82,7 +84,9 @@
 		['Shared note', $i18n.t('Shared note')]
 	]);
 	$: selected = results[selectedIndex];
-	$: suggestions = suggesting && !panel ? getSuggestions(query, $tags, $folders) : [];
+	// The folder: filter only searches your own folders.
+	$: ownFolders = ($folders as FolderDetails[]).filter((folder) => folder.user_id === $user?.id);
+	$: suggestions = suggesting && !panel ? getSuggestions(query, $tags, ownFolders) : [];
 	$: scopeName = scopes.find((item) => item.id === scope)?.name ?? '';
 	$: canCreateNote = kinds.includes('note');
 	$: selectionClass = $settings?.highContrastMode
@@ -127,7 +131,7 @@
 		error = '';
 		try {
 			const response = await searchWorkspace(
-				localStorage.token,
+				getAccessToken(),
 				{ q: query, kind, sharing, scope, page: nextPage },
 				controller.signal
 			);
@@ -326,6 +330,7 @@
 
 <Modal
 	bind:show
+	autofocus
 	size={preview ? 'xl' : 'lg'}
 	ariaLabel={$i18n.t('Search workspace')}
 	onRequestClose={close}
@@ -336,6 +341,8 @@
 		class="relative flex max-h-[85dvh] flex-col font-normal text-[0.8125rem] text-base-700 dark:text-base-100"
 		on:keydown={keydown}
 	>
+		<div class="sr-only" aria-live="polite" aria-atomic="true">{error}</div>
+
 		<div class="flex h-11 shrink-0 items-center gap-2 px-3">
 			<Search className="size-3.5 shrink-0 text-base-500 dark:text-base-400" strokeWidth="2" />
 			<input
@@ -402,7 +409,7 @@
 				{#if sharing !== 'all'}<button
 						class="{quietButton} !h-[1.375rem] bg-base-50/60 dark:bg-base-800/40"
 						on:click={() => (sharing = 'all')}
-						aria-label={$i18n.t('Remove sharing filter')}
+						aria-label={`${$i18n.t('Remove sharing filter')}: ${$i18n.t(sharing === 'mine' ? 'Created by you' : 'Shared with you')}`}
 						>{$i18n.t(sharing === 'mine' ? 'Created by you' : 'Shared with you')}<XMark
 							className="size-2.5"
 						/></button
@@ -410,7 +417,7 @@
 				{#if scope}<button
 						class="{quietButton} !h-[1.375rem] max-w-48 bg-base-50/60 dark:bg-base-800/40"
 						on:click={() => (scope = '')}
-						aria-label={$i18n.t('Remove location filter')}
+						aria-label={`${$i18n.t('Remove location filter')}: ${scopeName}`}
 						><span class="truncate">{scopeName}</span><XMark
 							className="size-2.5 shrink-0"
 						/></button
@@ -582,13 +589,22 @@
 				>
 					<span id="workspace-search-results-label"
 						>{query.trim() ? $i18n.t('Results') : $i18n.t('Pinned & recent')}</span
-					><span aria-live="polite"
+					><span
 						>{loading
 							? $i18n.t('Searching…')
 							: results.length
 								? `${results.length}${hasMore ? '+' : ''}`
 								: ''}</span
 					>
+				</div>
+				<div class="sr-only" aria-live="polite" aria-atomic="true">
+					{#if query.trim() && !loading && !error}
+						{results.length === 0
+							? $i18n.t('No results found')
+							: results.length === 1
+								? $i18n.t('1 item')
+								: $i18n.t('{{count}} items', { count: results.length })}
+					{/if}
 				</div>
 				<div
 					bind:this={list}
@@ -642,13 +658,13 @@
 				</div>
 				{#if loading && !results.length}<div
 						class="flex flex-1 items-center justify-center text-base-400"
+						role="status"
 						aria-label={$i18n.t('Searching')}
 					>
 						<Spinner className="size-4" />
 					</div>{/if}
 				{#if error}<div
 						class="m-auto px-5 py-6 text-center text-xs text-base-500 dark:text-base-400"
-						role="alert"
 					>
 						<p>{error}</p>
 						<button

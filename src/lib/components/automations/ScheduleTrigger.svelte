@@ -257,13 +257,17 @@
 				/>
 			{:else}
 				<Dropdown bind:show={showDays} align="start" sideOffset={4}>
-					<button type="button" aria-label={$i18n.t('Days')} class="{fieldClass} text-start"
-						>{daysLabel}</button
+					<button
+						type="button"
+						aria-label={`${$i18n.t('Days')}: ${daysLabel}`}
+						class="{fieldClass} text-start">{daysLabel}</button
 					>
 					<div slot="content">
 						<DropdownMenu className="min-w-[9.375rem]">
 							{#each DAYS as day, i (day.key)}
 								<button
+									role="menuitemcheckbox"
+									aria-checked={activeDays.includes(day.key)}
 									type="button"
 									class="flex h-7 w-full select-none items-center gap-2 rounded-lg px-2 text-xs transition hover:bg-base-50/40 dark:hover:bg-base-0/4"
 									on:click={() => toggleDay(day.key)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { onMount, getContext } from 'svelte';
 	import {
 		getToolValvesSpecById,
@@ -30,9 +31,7 @@
 			kind === 'tool'
 				? [getToolValvesSpecById, getToolUserValvesSpec]
 				: [getFunctionValvesSpecById, getFunctionUserValvesSpec];
-		const results = await Promise.allSettled(
-			loaders.map((loader) => loader(localStorage.token, id))
-		);
+		const results = await Promise.allSettled(loaders.map((loader) => loader(getAccessToken(), id)));
 		fields = Object.assign(
 			{},
 			...results.map((result, index) => {
@@ -59,7 +58,11 @@
 	onMount(load);
 </script>
 
-{#if loadError}<div class="mb-2 text-xs text-red-500" role="alert">
+<div class="sr-only" aria-live="polite" aria-atomic="true">
+	{loadError ? $i18n.t('Failed to load valves') : ''}
+</div>
+
+{#if loadError}<div class="mb-2 text-xs text-red-500">
 		{$i18n.t('Failed to load valves')}<button type="button" class="ms-2 underline" on:click={load}
 			>{$i18n.t('Retry')}</button
 		>

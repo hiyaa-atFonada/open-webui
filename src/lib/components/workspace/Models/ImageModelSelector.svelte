@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getContext, onMount } from 'svelte';
 	import { imageModels } from '$lib/stores';
 	import { getImageModels } from '$lib/apis/images';
@@ -18,7 +19,7 @@
 
 	onMount(async () => {
 		if ($imageModels === null) {
-			imageModels.set(await getImageModels(localStorage.token).catch(() => []));
+			imageModels.set(await getImageModels(getAccessToken()).catch(() => []));
 		}
 	});
 
@@ -72,9 +73,10 @@
 			>
 				{#each items as item (item.value)}
 					<button
+						role="menuitemradio"
+						aria-checked={item.value === imageModelId}
 						type="button"
 						class="flex min-h-7 w-full items-center justify-between gap-2 rounded-xl px-2 py-1 text-start text-xs hover:bg-base-50 dark:hover:bg-base-800"
-						aria-pressed={item.value === imageModelId}
 						on:click={() => select(item.value)}
 					>
 						<span class="min-w-0 flex-1 truncate">{item.label}</span>

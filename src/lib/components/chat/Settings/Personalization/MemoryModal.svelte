@@ -1,4 +1,5 @@
 <script>
+	import { getAccessToken } from '$lib/stores/session';
 	import { createEventDispatcher, getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -26,7 +27,7 @@
 	$: edit = !!memory?.id;
 	$: if (show) {
 		content = memory?.content ?? '';
-		type = memory?.type ?? 'user';
+		type = memory?.type ?? (folderId ? 'context' : 'user');
 		path = memory?.path ?? '';
 	}
 
@@ -35,8 +36,8 @@
 
 		const res = await (
 			edit
-				? updateMemoryById(localStorage.token, memory.id, content, type, path)
-				: addNewMemory(localStorage.token, content, type, path, folderId)
+				? updateMemoryById(getAccessToken(), memory.id, content, type, path)
+				: addNewMemory(getAccessToken(), content, type, path, folderId)
 		).catch((error) => {
 			toast.error(`${error}`);
 			return null;
@@ -74,20 +75,19 @@
 				<form class="flex flex-col w-full" on:submit|preventDefault={submitHandler}>
 					<div>
 						<div class="flex w-full justify-between items-center mb-1.5">
-							<div class="text-xs text-base-500">{$i18n.t('Type')}</div>
+							<div id="memory-type-label" class="text-xs text-base-500">{$i18n.t('Type')}</div>
 
 							<button
+								aria-labelledby="memory-type-label memory-type-state"
 								type="button"
 								class="text-xs text-base-700 dark:text-base-300"
 								on:click={() => {
 									type = type === 'user' ? 'context' : 'user';
 								}}
 							>
-								{#if type === 'user'}
-									{$i18n.t('User')}
-								{:else}
-									{$i18n.t('Context')}
-								{/if}
+								<span id="memory-type-state"
+									>{type === 'user' ? $i18n.t('User') : $i18n.t('Context')}</span
+								>
 							</button>
 						</div>
 

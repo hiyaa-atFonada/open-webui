@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { onDestroy, onMount, tick, getContext } from 'svelte';
 
 	import { decodeString } from '$lib/utils';
@@ -58,7 +59,7 @@
 		selectedFileItemsLoading = true;
 
 		const res = await searchKnowledgeFilesById(
-			localStorage.token,
+			getAccessToken(),
 			selectedItem.id,
 			query.trim() || null,
 			null,
@@ -98,6 +99,7 @@
 	let total = null;
 
 	let itemsLoading = false;
+	let resultsMessage = '';
 	let allItemsLoaded = false;
 	let initialized = false;
 	let searchedQuery = '';
@@ -141,7 +143,7 @@
 	const getItemsPage = async (activeRequestId = requestId) => {
 		itemsLoading = true;
 		const res = await searchKnowledgeBases(
-			localStorage.token,
+			getAccessToken(),
 			query.trim() || null,
 			null,
 			page
@@ -169,6 +171,7 @@
 		}
 
 		itemsLoading = false;
+		resultsMessage = query.trim() && items.length === 0 ? $i18n.t('No knowledge bases found.') : '';
 		return res;
 	};
 
@@ -186,9 +189,14 @@
 
 {#if loaded}
 	<div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-hidden">
+		<div class="sr-only" aria-live="polite" aria-atomic="true">{resultsMessage}</div>
 		<SearchInput bind:value={query} placeholder={$i18n.t('Search Knowledge')} />
 
-		<div class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin">
+		<div
+			role={items.length ? 'menu' : undefined}
+			aria-label={$i18n.t('Knowledge')}
+			class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin"
+		>
 			{#if items.length === 0 && itemsLoading}
 				<div class="py-4.5">
 					<Spinner />
@@ -246,6 +254,7 @@
 						<Tooltip content={$i18n.t('Show Files')} placement="top">
 							<button
 								aria-label={$i18n.t('Show Files')}
+								aria-expanded={selectedItem?.id === item.id}
 								type="button"
 								class=" ms-2 opacity-50 hover:opacity-100 transition"
 								on:click={() => {

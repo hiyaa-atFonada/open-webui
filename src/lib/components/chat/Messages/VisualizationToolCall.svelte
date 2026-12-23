@@ -13,6 +13,7 @@
 	} from '$lib/utils/visualizations/arguments';
 	import {
 		getVisualizationVendor,
+		visualizationContext,
 		visualizationDocument,
 		repairVisualizationHtml
 	} from '$lib/utils/visualizations/frame';
@@ -66,6 +67,10 @@
 	$: accepted = acceptedResult(result);
 	$: enabled = allowEmbeds && !compactPreview;
 	$: execute = $settings?.iframeSandboxAllowScripts ?? true;
+	$: sandbox =
+		($settings?.iframeSandboxAllowDownloads ?? true)
+			? 'allow-scripts allow-downloads'
+			: 'allow-scripts';
 	$: finalKey = accepted && args ? JSON.stringify([args.html, args.libraries, execute]) : '';
 	$: if (submittedKey && submittedKey !== finalKey) {
 		submittedKey = '';
@@ -81,19 +86,8 @@
 	$: queue(source, args, accepted, execute, ready);
 	$: if (ready) sendContext($i18n.language);
 
-	function context(language = $i18n.language) {
-		return {
-			theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
-			textScale:
-				getComputedStyle(document.documentElement).getPropertyValue('--app-text-scale').trim() ||
-				'1',
-			language: language || document.documentElement.lang || navigator.language,
-			direction: document.documentElement.dir || 'ltr',
-			reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-		};
-	}
-	function sendContext(language?: string) {
-		port?.postMessage({ type: 'context', context: context(language) });
+	function sendContext(language = $i18n.language) {
+		port?.postMessage({ type: 'context', context: visualizationContext(language) });
 	}
 
 	function queue(
@@ -227,7 +221,11 @@
 			try {
 				const purifierSource = await getVisualizationVendor('purifier');
 				if (generation === current)
-					channel.port1.postMessage({ type: 'init', purifierSource, context: context() });
+					channel.port1.postMessage({
+						type: 'init',
+						purifierSource,
+						context: visualizationContext($i18n.language)
+					});
 			} catch (error) {
 				if (generation === current) runtimeError = String(error);
 			}
@@ -292,12 +290,13 @@
 		</div>
 	{/if}
 	{#if enabled}
-		{#key `${chatId}:${messageId}:${frameRevision}`}
+		<!-- Sandbox permissions only take effect when the iframe loads. -->
+		{#key [chatId, messageId, frameRevision, sandbox]}
 			<iframe
 				use:mountFrame
 				{srcdoc}
 				{title}
-				sandbox="allow-scripts"
+				{sandbox}
 				referrerpolicy="no-referrer"
 				class="block w-full border-0"
 			></iframe>

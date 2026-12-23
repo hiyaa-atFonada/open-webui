@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { createEventDispatcher, getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -95,7 +96,7 @@
 		if (!file || !calendar) return;
 		loading = true;
 		try {
-			const result = await importCalendarFile(localStorage.token, calendar.id, file);
+			const result = await importCalendarFile(getAccessToken(), calendar.id, file);
 			// $i18n.t('Imported {{count}} events')
 			toast.success($i18n.t('Imported {{count}} events', { count: result.count }));
 			dispatch('created', calendar);
@@ -119,10 +120,10 @@
 		try {
 			const form = { name: name.trim(), color };
 			const result = subscribing
-				? await subscribeCalendar(localStorage.token, { ...form, url: url.trim() })
+				? await subscribeCalendar(getAccessToken(), { ...form, url: url.trim() })
 				: calendar
-					? await updateCalendar(localStorage.token, calendar.id, form)
-					: await createCalendar(localStorage.token, form);
+					? await updateCalendar(getAccessToken(), calendar.id, form)
+					: await createCalendar(getAccessToken(), form);
 			if (result) {
 				toast.success(calendar ? $i18n.t('Saved') : $i18n.t('Calendar created'));
 				dispatch('created', result);
@@ -216,9 +217,15 @@
 			<!-- Color -->
 			<div>
 				<div class="mb-1 text-xs text-base-500">{$i18n.t('Color')}</div>
-				<div class="flex items-center gap-2 flex-wrap">
+				<div
+					class="flex items-center gap-2 flex-wrap"
+					role="radiogroup"
+					aria-label={$i18n.t('Color')}
+				>
 					{#each PRESET_COLORS as c}
 						<button
+							role="radio"
+							aria-checked={color === c}
 							class="size-6 rounded-full transition-all border-2 {color === c
 								? 'border-base-800 dark:border-base-0 scale-110'
 								: 'border-transparent hover:scale-110'}"
@@ -274,6 +281,7 @@
 								class="shrink-0 text-xs text-base-500 transition hover:text-base-700 disabled:opacity-60 dark:text-base-400 dark:hover:text-base-200"
 								type="button"
 								disabled={loading}
+								aria-expanded={changingPassword}
 								on:click={() => (changingPassword = !changingPassword)}
 							>
 								{$i18n.t('Change password')}
@@ -284,7 +292,7 @@
 								class="shrink-0 text-xs text-base-500 transition hover:text-base-700 disabled:opacity-60 dark:text-base-400 dark:hover:text-base-200"
 								type="button"
 								disabled={loading}
-								on:click={() => run((id) => refreshCalendar(localStorage.token, id))}
+								on:click={() => run((id) => refreshCalendar(getAccessToken(), id))}
 							>
 								{$i18n.t('Refresh now')}
 							</button>
@@ -301,7 +309,7 @@
 							on:keydown={(e) => {
 								if (e.isComposing || e.keyCode === 229) return;
 								if (e.key === 'Enter' && password) {
-									run((id) => updateCalDAVPassword(localStorage.token, id, password)).then(() => {
+									run((id) => updateCalDAVPassword(getAccessToken(), id, password)).then(() => {
 										password = '';
 										changingPassword = false;
 									});
@@ -353,8 +361,8 @@
 							on:change={(e) =>
 								run((id) =>
 									e.detail
-										? publishCalendar(localStorage.token, id)
-										: unpublishCalendar(localStorage.token, id)
+										? publishCalendar(getAccessToken(), id)
+										: unpublishCalendar(getAccessToken(), id)
 								)}
 						/>
 					</div>
@@ -387,7 +395,7 @@
 								class="shrink-0 text-xs text-base-500 transition hover:text-base-700 disabled:opacity-60 dark:text-base-400 dark:hover:text-base-200"
 								type="button"
 								disabled={loading}
-								on:click={() => run((id) => publishCalendar(localStorage.token, id))}
+								on:click={() => run((id) => publishCalendar(getAccessToken(), id))}
 							>
 								{$i18n.t('Reset link')}
 							</button>
@@ -441,7 +449,7 @@
 		shareUsers={($user?.permissions?.access_grants?.allow_users ?? true) || $user?.role === 'admin'}
 		allowGroups={($user?.permissions?.access_grants?.allow_groups ?? true) ||
 			$user?.role === 'admin'}
-		onChange={() => run((id) => updateCalendarAccessGrants(localStorage.token, id, accessGrants))}
+		onChange={() => run((id) => updateCalendarAccessGrants(getAccessToken(), id, accessGrants))}
 	/>
 {/if}
 

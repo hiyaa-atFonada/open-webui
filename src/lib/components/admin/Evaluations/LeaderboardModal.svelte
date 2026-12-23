@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import { getContext } from 'svelte';
 	import { getModelHistory } from '$lib/apis/evaluations';
@@ -32,7 +33,7 @@
 		if (!model?.id) return;
 		loadingHistory = true;
 		try {
-			const result = await getModelHistory(localStorage.token, model.id, days);
+			const result = await getModelHistory(getAccessToken(), model.id, days);
 			history = result?.history ?? [];
 		} catch (err) {
 			console.error('Failed to load model history:', err);
@@ -88,6 +89,7 @@
 						{#each TIME_RANGES as range}
 							<button
 								type="button"
+								aria-pressed={selectedRange === range.key}
 								class="rounded-lg transition-all duration-200 px-2.5 py-0.5 text-xs font-normal {selectedRange ===
 								range.key
 									? 'bg-base-0 text-base-900 shadow-sm dark:bg-base-700 dark:text-base-0'

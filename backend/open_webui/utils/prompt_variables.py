@@ -4,7 +4,7 @@ import json
 import re
 from typing import Any, Optional
 
-VARIABLE_PATTERN = re.compile(r'{{\s*([^|}\s]+)\s*(?:\|\s*([^}]+?)\s*)?}}')
+VARIABLE_PATTERN = re.compile(r'{{\s*([^|{}\s]+)\s*(?:\|([^{}]+))?}}')
 
 NUMBER_TYPES = {'number', 'range'}
 
@@ -38,8 +38,7 @@ def _split_properties(value: str, delimiter: str) -> list[str]:
                 current = ''
                 continue
         current += char
-    if current:
-        parts.append(current)
+    parts.append(current)
     return parts
 
 

@@ -150,6 +150,7 @@
 		<div
 			bind:this={previewContainer}
 			class="preview rounded-xl bg-base-50 dark:bg-base-900"
+			role="img"
 			aria-label={$i18n.t('Avatar preview')}
 		>
 			{#key file ?? value.file_id}
@@ -256,7 +257,7 @@
 						>
 						<button
 							type="button"
-							aria-label={`${$i18n.t('Upload')} ${mode} VRMA`}
+							aria-label={`${asset ? $i18n.t('Replace') : $i18n.t('Upload')} ${mode} VRMA`}
 							on:click={() => uploadAnimation(mode as AvatarState)}
 							>{asset ? $i18n.t('Replace') : $i18n.t('Upload')}</button
 						>
@@ -313,7 +314,7 @@
 						<button
 							type="button"
 							class="shrink-0 whitespace-nowrap text-base-500 transition hover:text-base-700 dark:hover:text-base-300"
-							aria-label={`${$i18n.t('Upload gesture')} ${i + 1} VRMA`}
+							aria-label={`${gesture.file_id ? $i18n.t('Replace clip') : $i18n.t('Upload VRMA')} ${i + 1}`}
 							on:click={() => uploadAnimation(i)}
 							>{gesture.file_id ? $i18n.t('Replace clip') : $i18n.t('Upload VRMA')}</button
 						>

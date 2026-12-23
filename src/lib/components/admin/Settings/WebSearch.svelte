@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { getRAGConfig, updateRAGConfig } from '$lib/apis/retrieval';
 	import Switch from '$lib/components/common/Switch.svelte';
 
@@ -50,7 +51,8 @@
 		'yandex',
 		'youcom',
 		'linkup',
-		'openserp'
+		'openserp',
+		'azure'
 	];
 	let webLoaderEngines = [
 		'playwright',
@@ -90,6 +92,10 @@
 		MOJEEK_SEARCH_API_KEY: $i18n.t('settings.admin.web.mojeekSearchApiKey.label'),
 		BOCHA_SEARCH_API_KEY: $i18n.t('settings.admin.web.bochaSearchApiKey.label'),
 		SERPSTACK_API_KEY: $i18n.t('settings.admin.web.serpstackApiKey.label'),
+		SERPSTACK_HTTPS: $i18n.t('settings.admin.web.serpstackHttps.label'),
+		AZURE_AI_SEARCH_API_KEY: $i18n.t('settings.admin.web.azureAiSearchApiKey.label'),
+		AZURE_AI_SEARCH_ENDPOINT: $i18n.t('settings.admin.web.azureAiSearchEndpoint.label'),
+		AZURE_AI_SEARCH_INDEX_NAME: $i18n.t('settings.admin.web.azureAiSearchIndexName.label'),
 		SERPER_API_KEY: $i18n.t('settings.admin.web.serperApiKey.label'),
 		SERPHOUSE_API_KEY: $i18n.t('settings.admin.web.serphouseApiKey.label'),
 		SERPHOUSE_DOMAIN: $i18n.t('settings.admin.web.serphouseDomain.label'),
@@ -164,6 +170,7 @@
 		'MOJEEK_SEARCH_API_KEY',
 		'BOCHA_SEARCH_API_KEY',
 		'SERPSTACK_API_KEY',
+		'AZURE_AI_SEARCH_API_KEY',
 		'SERPER_API_KEY',
 		'SERPHOUSE_API_KEY',
 		'SERPLY_API_KEY',
@@ -231,7 +238,7 @@
 					? JSON.parse(webConfig.LINKUP_SEARCH_PARAMS)
 					: (webConfig.LINKUP_SEARCH_PARAMS ?? {});
 
-			res = await updateRAGConfig(localStorage.token, {
+			res = await updateRAGConfig(getAccessToken(), {
 				web: {
 					...webConfig,
 					EXA_MAX_CONTENT_LENGTH: webConfig.EXA_MAX_CONTENT_LENGTH ?? null,
@@ -264,7 +271,7 @@
 	};
 
 	onMount(async () => {
-		const res = await getRAGConfig(localStorage.token);
+		const res = await getRAGConfig(getAccessToken());
 
 		if (res) {
 			webConfig = res.web;
@@ -338,10 +345,12 @@
 
 					{#if webConfig.ENABLE_WEB_SEARCH_CONFIRMATION}
 						<AdminSettingField
+							forId="web-search-confirmation-content"
 							label={$i18n.t('settings.admin.web.webSearchConfirmationContent.label')}
 							description={$i18n.t('settings.admin.web.webSearchConfirmationContent.description')}
 						>
 							<Textarea
+								id="web-search-confirmation-content"
 								className={textareaClass}
 								placeholder={$i18n.t(
 									'Your query will be sent to the configured web search provider.'
@@ -369,6 +378,8 @@
 									<option value={engine} disabled={$config?.features?.slim}>DDGS</option>
 								{:else if engine === 'serphouse'}
 									<option value={engine}>SERPHouse</option>
+								{:else if engine === 'azure'}
+									<option value={engine}>Azure AI Search</option>
 								{:else}
 									<option value={engine}>{engine}</option>
 								{/if}
@@ -397,7 +408,7 @@
 							</div>
 						</div>
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'perplexity_search'}
-						<div class="mb-2.5 flex w-full flex-col">
+						<div class="flex w-full flex-col">
 							<div>
 								<label
 									for="perplexity-search-api-url"
@@ -462,7 +473,7 @@
 									</div>
 								</div>
 							</div>
-							<div class="mb-2.5 flex w-full flex-col">
+							<div class="mt-2 flex w-full flex-col">
 								<label
 									for="searxng-language"
 									class=" self-left text-xs text-base-800 dark:text-base-200 mb-1 block"
@@ -486,7 +497,7 @@
 							</div>
 						</div>
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'yacy'}
-						<div class="mb-2.5 flex w-full flex-col">
+						<div class="flex w-full flex-col">
 							<div>
 								<label
 									for="yacy-query-url"
@@ -554,7 +565,7 @@
 									bind:value={webConfig.GOOGLE_PSE_API_KEY}
 								/>
 							</div>
-							<div class="mt-1.5">
+							<div class="mt-2">
 								<label
 									for="google-pse-engine-id"
 									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
@@ -603,7 +614,7 @@
 									bind:value={webConfig.BRAVE_SEARCH_API_KEY}
 								/>
 							</div>
-							<div class="mt-1.5">
+							<div class="mt-2">
 								<label
 									for="brave-context-tokens"
 									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
@@ -683,6 +694,14 @@
 									bind:value={webConfig.SERPSTACK_API_KEY}
 								/>
 							</div>
+							<AdminSettingRow
+								className="mt-2"
+								label={$i18n.t('settings.admin.web.serpstackHttps.label')}
+								description={$i18n.t('settings.admin.web.serpstackHttps.description')}
+								let:labelId
+							>
+								<Switch bind:state={webConfig.SERPSTACK_HTTPS} ariaLabelledbyId={labelId} />
+							</AdminSettingRow>
 						</div>
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'serper'}
 						<div class="mb-2.5 flex w-full flex-col">
@@ -711,7 +730,7 @@
 									bind:value={webConfig.SERPHOUSE_API_KEY}
 								/>
 							</div>
-							<div class="mt-1.5">
+							<div class="mt-2">
 								<label
 									for="serphouse-domain"
 									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
@@ -748,7 +767,7 @@
 							</div>
 						</div>
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'tavily'}
-						<div class="mb-2.5 flex w-full flex-col">
+						<div class="flex w-full flex-col">
 							<div>
 								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.tavilyApiKey.label')}
@@ -796,7 +815,7 @@
 								/>
 							</div>
 							<AdminSettingField
-								className="mt-1.5"
+								className="mt-2"
 								label={$i18n.t('Market')}
 								forId="staan-market"
 								description={$i18n.t('Region and language of the search results, e.g. en-us.')}
@@ -809,7 +828,7 @@
 								/>
 							</AdminSettingField>
 							<AdminSettingField
-								className="mt-1.5"
+								className="mt-2"
 								label={$i18n.t('Max Snippets')}
 								description={$i18n.t(
 									'Maximum extra snippets returned per result. Set to 0 to disable them.'
@@ -839,7 +858,7 @@
 									bind:value={webConfig.SEARCHAPI_API_KEY}
 								/>
 							</div>
-							<div class="mt-1.5">
+							<div class="mt-2">
 								<label
 									for="searchapi-engine"
 									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
@@ -874,7 +893,7 @@
 									bind:value={webConfig.SERPAPI_API_KEY}
 								/>
 							</div>
-							<div class="mt-1.5">
+							<div class="mt-2">
 								<label
 									for="serpapi-engine"
 									class=" self-center text-xs text-base-800 dark:text-base-200 mb-1 block"
@@ -982,7 +1001,7 @@
 								/>
 							</div>
 							<AdminSettingField
-								className="mt-1.5"
+								className="mt-2"
 								label={$i18n.t('settings.admin.web.maxContentLength.label')}
 								description={$i18n.t('settings.admin.web.maxContentLength.description')}
 								forId="exa-max-content-length"
@@ -999,7 +1018,7 @@
 							</AdminSettingField>
 						</div>
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'perplexity'}
-						<div class="mb-2.5 flex w-full flex-col">
+						<div class="flex w-full flex-col">
 							<div>
 								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.perplexityApiKey.label')}
@@ -1013,7 +1032,7 @@
 							</div>
 						</div>
 
-						<div class="mb-2.5 flex w-full flex-col">
+						<div class="flex w-full flex-col">
 							<div>
 								<label
 									for="perplexity-model"
@@ -1112,7 +1131,7 @@
 							</div>
 						</div>
 					{:else if webConfig.WEB_SEARCH_ENGINE === 'sougou'}
-						<div class="mb-2.5 flex w-full flex-col">
+						<div class="flex w-full flex-col">
 							<div>
 								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
 									{$i18n.t('settings.admin.web.sougouSearchApiSid.label')}
@@ -1268,7 +1287,7 @@
 								/>
 							</div>
 
-							<div class="mb-2.5">
+							<div class="mt-2">
 								<div class=" mb-1 text-xs text-base-800 dark:text-base-200">
 									{$i18n.t('settings.admin.web.yandexWebSearchConfig.label')}
 								</div>
@@ -1280,6 +1299,7 @@
 									placement="top-start"
 								>
 									<Textarea
+										ariaLabel={$i18n.t('settings.admin.web.yandexWebSearchConfig.label')}
 										className={textareaClass}
 										bind:value={webConfig.YANDEX_WEB_SEARCH_CONFIG}
 										maxSize={200}
@@ -1324,6 +1344,7 @@
 								</div>
 
 								<Textarea
+									ariaLabel={$i18n.t('settings.admin.web.parameters.label')}
 									className={textareaClass}
 									bind:value={webConfig.LINKUP_SEARCH_PARAMS}
 									maxSize={200}
@@ -1353,6 +1374,48 @@
 									/>
 								</div>
 							</div>
+						</div>
+					{:else if webConfig.WEB_SEARCH_ENGINE === 'azure'}
+						<div class="mb-2.5 flex w-full flex-col">
+							<div>
+								<div class=" self-center text-xs text-base-800 dark:text-base-200 mb-1">
+									{$i18n.t('settings.admin.web.azureAiSearchApiKey.label')}
+								</div>
+
+								<SensitiveInput
+									variant="settings"
+									placeholder={$i18n.t('Enter Azure AI Search API Key')}
+									bind:value={webConfig.AZURE_AI_SEARCH_API_KEY}
+								/>
+							</div>
+							<AdminSettingField
+								className="mt-2"
+								label={$i18n.t('settings.admin.web.azureAiSearchEndpoint.label')}
+								forId="azure-ai-search-endpoint"
+							>
+								<input
+									id="azure-ai-search-endpoint"
+									class={inputClass}
+									placeholder={$i18n.t('Enter Azure AI Search Endpoint')}
+									bind:value={webConfig.AZURE_AI_SEARCH_ENDPOINT}
+									autocomplete="off"
+									required
+								/>
+							</AdminSettingField>
+							<AdminSettingField
+								className="mt-2"
+								label={$i18n.t('settings.admin.web.azureAiSearchIndexName.label')}
+								forId="azure-ai-search-index-name"
+							>
+								<input
+									id="azure-ai-search-index-name"
+									class={inputClass}
+									placeholder={$i18n.t('Enter Azure AI Search Index Name')}
+									bind:value={webConfig.AZURE_AI_SEARCH_INDEX_NAME}
+									autocomplete="off"
+									required
+								/>
+							</AdminSettingField>
 						</div>
 					{/if}
 

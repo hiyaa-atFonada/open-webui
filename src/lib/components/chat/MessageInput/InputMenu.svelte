@@ -2,7 +2,17 @@
 	import { getContext, onMount, tick } from 'svelte';
 	import { fly } from 'svelte/transition';
 
-	import { config, user, tools as _tools, mobile, knowledge, visibleControls } from '$lib/stores';
+	import {
+		canUseArtifacts,
+		canUseCanvas,
+		canUseNotes,
+		config,
+		user,
+		tools as _tools,
+		mobile,
+		knowledge,
+		visibleControls
+	} from '$lib/stores';
 	import { getKnowledgeBases } from '$lib/apis/knowledge';
 
 	import { createPicker } from '$lib/utils/google-drive-picker';
@@ -22,14 +32,14 @@
 	import Database from '$lib/components/icons/Database.svelte';
 	import ChevronRight from '$lib/components/icons/ChevronRight.svelte';
 	import ChevronLeft from '$lib/components/icons/ChevronLeft.svelte';
-	import PageEdit from '$lib/components/icons/PageEdit.svelte';
 	import Chats from './InputMenu/Chats.svelte';
 	import Files from './InputMenu/Files.svelte';
-	import Notes from './InputMenu/Notes.svelte';
+	import Library from './InputMenu/Library.svelte';
 	import Knowledge from './InputMenu/Knowledge.svelte';
 	import AttachWebpageModal from './AttachWebpageModal.svelte';
 	import GlobeAlt from '$lib/components/icons/GlobeAlt.svelte';
 	import Mic from '$lib/components/icons/Mic.svelte';
+	import NotesIcon from '$lib/components/layout/Sidebar/icons/Notes.svelte';
 	import CursorArrowRays from '$lib/components/icons/CursorArrowRays.svelte';
 
 	const i18n: any = getContext('i18n');
@@ -68,12 +78,23 @@
 		'image',
 		'video',
 		'files',
-		'notes',
+		'library',
 		'knowledge',
 		'chats',
 		'terminal',
 		'directory'
 	].includes(tab);
+	$: searchLabel = {
+		tools: $i18n.t('Tools'),
+		skills: $i18n.t('Skills'),
+		image: $i18n.t('Image model'),
+		video: $i18n.t('Video model'),
+		files: $i18n.t('Files'),
+		library: $i18n.t('Library'),
+		knowledge: $i18n.t('Knowledge'),
+		chats: $i18n.t('Chats'),
+		directory: $i18n.t('Working Directory')
+	}[tab];
 
 	$: showImageCapture = visionCapableModels.length > 0 && $visibleControls['chat.capture'];
 	$: showCapture = showImageCapture || !!recordActions;
@@ -82,8 +103,7 @@
 	$: showAddContext =
 		$visibleControls['chat.attach_webpage'] ||
 		$visibleControls['chat.attach_files'] ||
-		(($config?.features?.enable_notes ?? false) &&
-			($user?.role === 'admin' || ($user?.permissions?.features?.notes ?? true)) &&
+		(($canUseNotes || $canUseCanvas || $canUseArtifacts) &&
 			$visibleControls['chat.attach_notes']) ||
 		$visibleControls['chat.attach_knowledge'] ||
 		$visibleControls['chat.reference_chats'] ||
@@ -196,6 +216,8 @@
 />
 
 <Dropdown
+	role={searchLabel ? 'dialog' : 'menu'}
+	ariaLabel={searchLabel}
 	bind:show
 	{closeOnOutsideClick}
 	visualViewportAware
@@ -452,6 +474,41 @@
 						</Tooltip>
 					{/if}
 
+					{#if ($canUseNotes || $canUseCanvas || $canUseArtifacts) && $visibleControls['chat.attach_notes']}
+						<Tooltip
+							content={fileUploadCapableModels.length !== selectedModels.length
+								? $i18n.t('Model(s) do not support file upload')
+								: !fileUploadEnabled
+									? $i18n.t('You do not have permission to upload files.')
+									: ''}
+							className="w-full"
+						>
+							<button
+								role="menuitem"
+								class="flex gap-2 w-full items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal select-none cursor-pointer hover:bg-base-50/40 dark:hover:bg-base-800/40 rounded-xl text-start {!fileUploadEnabled
+									? 'opacity-50'
+									: ''}"
+								on:click={() => {
+									if (fileUploadEnabled) {
+										tab = 'library';
+									}
+								}}
+							>
+								<NotesIcon className="size-3.5" />
+
+								<div class="flex items-center w-full justify-between">
+									<div class=" line-clamp-1">
+										{$i18n.t('Attach from Library')}
+									</div>
+
+									<div class="text-base-500">
+										<ChevronRight />
+									</div>
+								</div>
+							</button>
+						</Tooltip>
+					{/if}
+
 					{#if $visibleControls['chat.attach_files']}
 						<Tooltip
 							content={fileUploadCapableModels.length !== selectedModels.length
@@ -477,41 +534,6 @@
 								<div class="flex items-center w-full justify-between">
 									<div class="line-clamp-1">
 										{$i18n.t('Attach Files')}
-									</div>
-
-									<div class="text-base-500">
-										<ChevronRight />
-									</div>
-								</div>
-							</button>
-						</Tooltip>
-					{/if}
-
-					{#if ($config?.features?.enable_notes ?? false) && ($user?.role === 'admin' || ($user?.permissions?.features?.notes ?? true)) && $visibleControls['chat.attach_notes']}
-						<Tooltip
-							content={fileUploadCapableModels.length !== selectedModels.length
-								? $i18n.t('Model(s) do not support file upload')
-								: !fileUploadEnabled
-									? $i18n.t('You do not have permission to upload files.')
-									: ''}
-							className="w-full"
-						>
-							<button
-								role="menuitem"
-								class="flex gap-2 w-full items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal select-none cursor-pointer hover:bg-base-50/40 dark:hover:bg-base-800/40 rounded-xl text-start {!fileUploadEnabled
-									? 'opacity-50'
-									: ''}"
-								on:click={() => {
-									if (fileUploadEnabled) {
-										tab = 'notes';
-									}
-								}}
-							>
-								<PageEdit />
-
-								<div class="flex items-center w-full justify-between">
-									<div class=" line-clamp-1">
-										{$i18n.t('Attach Notes')}
 									</div>
 
 									<div class="text-base-500">
@@ -800,81 +822,89 @@
 				</div>
 			{:else if tab === 'knowledge'}
 				<div class="flex min-h-0 flex-col overflow-hidden" in:fly={{ x: 20, duration: 150 }}>
-					<button
-						role="menuitem"
-						class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal select-none cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
-						on:click={() => {
-							tab = 'attachments';
-						}}
-					>
-						<ChevronLeft />
+					<div role="menu" class="shrink-0">
+						<button
+							role="menuitem"
+							class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal select-none cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
+							on:click={() => {
+								tab = 'attachments';
+							}}
+						>
+							<ChevronLeft />
 
-						<div class="flex items-center w-full justify-between">
-							<div>
-								{$i18n.t('Knowledge')}
+							<div class="flex items-center w-full justify-between">
+								<div>
+									{$i18n.t('Knowledge')}
+								</div>
 							</div>
-						</div>
-					</button>
+						</button>
+					</div>
 
 					<Knowledge {onSelect} />
 				</div>
-			{:else if tab === 'notes'}
+			{:else if tab === 'library'}
 				<div class="flex min-h-0 flex-col overflow-hidden" in:fly={{ x: 20, duration: 150 }}>
-					<button
-						role="menuitem"
-						class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal select-none cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
-						on:click={() => {
-							tab = 'attachments';
-						}}
-					>
-						<ChevronLeft />
+					<div role="menu" class="shrink-0">
+						<button
+							role="menuitem"
+							class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal select-none cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
+							on:click={() => {
+								tab = 'attachments';
+							}}
+						>
+							<ChevronLeft />
 
-						<div class="flex items-center w-full justify-between">
-							<div>
-								{$i18n.t('Notes')}
+							<div class="flex items-center w-full justify-between">
+								<div>
+									{$i18n.t('Library')}
+								</div>
 							</div>
-						</div>
-					</button>
+						</button>
+					</div>
 
-					<Notes {onSelect} />
+					<Library {onSelect} />
 				</div>
 			{:else if tab === 'files'}
 				<div class="flex min-h-0 flex-col overflow-hidden" in:fly={{ x: 20, duration: 150 }}>
-					<button
-						role="menuitem"
-						class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal select-none cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
-						on:click={() => {
-							tab = 'attachments';
-						}}
-					>
-						<ChevronLeft />
+					<div role="menu" class="shrink-0">
+						<button
+							role="menuitem"
+							class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal select-none cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
+							on:click={() => {
+								tab = 'attachments';
+							}}
+						>
+							<ChevronLeft />
 
-						<div class="flex items-center w-full justify-between">
-							<div>
-								{$i18n.t('Files')}
+							<div class="flex items-center w-full justify-between">
+								<div>
+									{$i18n.t('Files')}
+								</div>
 							</div>
-						</div>
-					</button>
+						</button>
+					</div>
 
 					<Files {onSelect} />
 				</div>
 			{:else if tab === 'chats'}
 				<div class="flex min-h-0 flex-col overflow-hidden" in:fly={{ x: 20, duration: 150 }}>
-					<button
-						role="menuitem"
-						class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal select-none cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
-						on:click={() => {
-							tab = 'attachments';
-						}}
-					>
-						<ChevronLeft />
+					<div role="menu" class="shrink-0">
+						<button
+							role="menuitem"
+							class="flex w-full shrink-0 justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal select-none cursor-pointer rounded-xl hover:bg-base-50/40 dark:hover:bg-base-800/40"
+							on:click={() => {
+								tab = 'attachments';
+							}}
+						>
+							<ChevronLeft />
 
-						<div class="flex items-center w-full justify-between">
-							<div>
-								{$i18n.t('Chats')}
+							<div class="flex items-center w-full justify-between">
+								<div>
+									{$i18n.t('Chats')}
+								</div>
 							</div>
-						</div>
-					</button>
+						</button>
+					</div>
 
 					<Chats {chatId} {onSelect} />
 				</div>

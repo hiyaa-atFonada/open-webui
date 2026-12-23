@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { withListFocus } from '$lib/utils/listFocus';
 	import type { WorkspaceContext } from '$lib/types';
 	import { getPageContext } from '$lib/utils/page';
@@ -122,7 +123,7 @@
 		const previousState = !tool.is_active;
 		updatingTools = { ...updatingTools, [tool.id]: true };
 		try {
-			const updatedTool = await toggleToolById(localStorage.token, tool.id);
+			const updatedTool = await toggleToolById(getAccessToken(), tool.id);
 			tool.is_active = updatedTool.is_active;
 			tool.updated_at = updatedTool.updated_at;
 			tools = tools;
@@ -136,7 +137,7 @@
 		}
 
 		try {
-			_tools.set(await getTools(localStorage.token));
+			_tools.set(await getTools(getAccessToken()));
 		} catch (error) {
 			toast.error(`${error?.detail ?? error}`);
 		}
@@ -166,7 +167,7 @@
 			id: 'tools-export',
 			label: $i18n.t('Export JSON'),
 			onClick: async () => {
-				const _tools = await exportTools(localStorage.token).catch((error) => {
+				const _tools = await exportTools(getAccessToken()).catch((error) => {
 					toast.error(`${error}`);
 					return null;
 				});
@@ -242,7 +243,7 @@
 	};
 
 	const shareHandler = async (tool) => {
-		const item = await getToolById(localStorage.token, tool.id).catch((error) => {
+		const item = await getToolById(getAccessToken(), tool.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -269,7 +270,7 @@
 	};
 
 	const cloneHandler = async (tool) => {
-		const _tool = await getToolById(localStorage.token, tool.id).catch((error) => {
+		const _tool = await getToolById(getAccessToken(), tool.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -285,7 +286,7 @@
 	};
 
 	const exportHandler = async (tool) => {
-		const _tool = await getToolById(localStorage.token, tool.id).catch((error) => {
+		const _tool = await getToolById(getAccessToken(), tool.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -299,7 +300,7 @@
 	};
 
 	const deleteHandler = async (tool) => {
-		const res = await deleteToolById(localStorage.token, tool.id).catch((error) => {
+		const res = await deleteToolById(getAccessToken(), tool.id).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
@@ -311,8 +312,8 @@
 	};
 
 	const init = async () => {
-		tools = await getToolList(localStorage.token);
-		_tools.set(await getTools(localStorage.token));
+		tools = await getToolList(getAccessToken());
+		_tools.set(await getTools(getAccessToken()));
 	};
 
 	onMount(async () => {
@@ -382,7 +383,7 @@
 		goto('/workspace/tools/create');
 	}}
 	loadUrlHandler={async (url) => {
-		return await loadToolByUrl(localStorage.token, url);
+		return await loadToolByUrl(getAccessToken(), url);
 	}}
 	successMessage={$i18n.t('Tool imported successfully')}
 />
@@ -403,11 +404,20 @@
 
 	<div bind:this={listElement} class="space-y-0">
 		<div class="flex h-8 w-full items-center gap-2 pb-1">
+			<div class="sr-only" aria-live="polite" aria-atomic="true">
+				{#if hasFilters && tools !== null}
+					{filteredItems.length === 0
+						? $i18n.t('No tools found')
+						: filteredItems.length === 1
+							? $i18n.t('1 item')
+							: $i18n.t('{{count}} items', { count: filteredItems.length })}
+				{/if}
+			</div>
 			<!-- The same search as the Tasks and Chats lists. -->
 			<label
 				class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
 			>
-				<Icon name="search" size={14} class="shrink-0" />
+				<Icon name="search" class="size-3.5 shrink-0" />
 				<input
 					bind:this={searchInput}
 					class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
@@ -440,12 +450,16 @@
 			</div>
 		</div>
 
-		<FilterChips sections={filterSections} onOpen={() => filterMenu?.open()} />
+		<FilterChips
+			sections={filterSections}
+			onOpen={() => filterMenu?.open()}
+			onClear={() => filterMenu?.focus()}
+		/>
 
 		{#if (filteredItems ?? []).length !== 0}
 			<div class="@container">
 				<div
-					class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-6 text-xs text-base-500 dark:text-base-400"
+					class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_auto] @max-[36rem]:gap-x-2 min-h-6 text-xs text-base-500 dark:text-base-400"
 				>
 					<button
 						class="flex min-w-0 flex-1 items-center gap-1 py-0.5 text-start"
@@ -484,7 +498,7 @@
 				<div class="grid gap-y-0.5">
 					{#each filteredItems as tool}
 						<div
-							class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_9.5rem] @max-[36rem]:gap-x-2 min-h-12 rounded-lg py-1.5 hover:bg-base-1000/[0.03] dark:hover:bg-base-0/[0.03] group text-start {tool.write_access
+							class="grid grid-cols-[minmax(0,1fr)_9rem_8rem_9.5rem] items-center gap-x-4 px-2 @max-[48rem]:grid-cols-[minmax(0,1fr)_7rem_9.5rem] @max-[48rem]:gap-x-3 @max-[36rem]:grid-cols-[minmax(0,1fr)_auto] @max-[36rem]:gap-x-2 min-h-12 rounded-lg py-1.5 hover:bg-base-1000/[0.03] dark:hover:bg-base-0/[0.03] group text-start {tool.write_access
 								? 'cursor-pointer'
 								: ''}"
 							role="presentation"
@@ -691,7 +705,7 @@
 													class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 													type="button"
 													data-focus-row={tool.id}
-													aria-label={$i18n.t('Tool Menu')}
+													aria-label={$i18n.t('More')}
 													on:click={(e) => {
 														e.preventDefault();
 														e.stopPropagation();
@@ -800,7 +814,7 @@
 
 				let imported = false;
 				for (const tool of _tools) {
-					const res = await createNewTool(localStorage.token, tool).catch((error) => {
+					const res = await createNewTool(getAccessToken(), tool).catch((error) => {
 						toast.error(`${error}`);
 						return null;
 					});

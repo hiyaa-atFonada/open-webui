@@ -18,6 +18,7 @@ from open_webui.utils.misc import (
     get_last_user_message,
     get_message_list,
     get_system_message,
+    get_system_prompt_from_message,
     is_empty_reply,
 )
 from open_webui.utils.payload import apply_params_to_form_data
@@ -84,7 +85,7 @@ async def split_messages(messages: list[dict], metadata: dict, system_prompt: st
     messages = messages[1:] if system_messages else messages
 
     messages, summary = _apply_latest_summary_checkpoint(messages)
-    system_prompt = system_prompt or (get_content_from_message(system_messages[0]) if system_messages else '')
+    system_prompt = system_prompt or (get_system_prompt_from_message(system_messages[0]) if system_messages else '')
     token_threshold = _resolve_token_threshold(config['token_threshold'], config['token_cap'], metadata)
     if token_threshold <= 0 or _estimate_request_tokens(messages, system_prompt, summary) <= token_threshold:
         return MessageSplit(system_messages, summary, [], messages)
@@ -196,13 +197,22 @@ async def compact_chat_branch(request, user, chat: Any, model_id: str, models: d
     if not messages_map:
         messages_map = history.get('messages') or {}
 
-    # A summary on an empty reply would be left out of the next request along with the reply.
-    while current_id and is_empty_reply(messages_map.get(current_id) or {}):
-        current_id = messages_map[current_id].get('parentId')
-    if not current_id:
+    visited_message_ids = set()
+    # A summary on a skipped message would be left out of the next request along with it.
+    while (
+        current_id
+        and current_id not in visited_message_ids
+        and (current_message := messages_map.get(current_id))
+        and (not current_message.get('role') or is_empty_reply(current_message))
+    ):
+        visited_message_ids.add(current_id)
+        current_id = current_message.get('parentId')
+    if not current_id or current_id in visited_message_ids:
         return {'ok': True, 'compacted': False, 'reason': 'empty'}
 
-    history, summary = _apply_latest_summary_checkpoint(get_message_list(messages_map, current_id))
+    history, summary = _apply_latest_summary_checkpoint(
+        [message for message in get_message_list(messages_map, current_id) if message.get('role')]
+    )
     compacted, messages = history[:-1], history[-1:]
     if not compacted:
         return {'ok': True, 'compacted': False, 'reason': 'too_short'}
@@ -302,7 +312,11 @@ async def get_chat_context_usage(chat: Any, model_id: str | None = None) -> dict
 
     # A chat created for an upload has no messages yet; its threshold is still needed.
     messages_map = await Chats.get_messages_map_by_chat_id(chat.id)
-    messages = get_message_list(messages_map or history.get('messages') or {}, current_id)
+    messages = [
+        message
+        for message in get_message_list(messages_map or history.get('messages') or {}, current_id)
+        if message.get('role')
+    ]
 
     params = ((chat.chat or {}).get('params') or {}).copy()
     if model_id:
@@ -328,7 +342,7 @@ def estimate_context_breakdown(form_data: dict, summary: str | None, model_syste
     model_system is the model's own system prompt, which provider routes add after this runs.
     """
     system_message = get_system_message(form_data.get('messages', []))
-    system_tokens = _estimate_tokens(get_content_from_message(system_message) or '') if system_message else 0
+    system_tokens = _estimate_tokens(get_system_prompt_from_message(system_message)) if system_message else 0
     # The summary rides in the system message as its last block.
     summary_tokens = _estimate_tokens(f'[CONVERSATION SUMMARY]\n{summary}') if summary else 0
     return {
@@ -480,6 +494,7 @@ async def _generate_summary(
         raise ValueError('No available model for context compaction')
 
     summary_prompt_template = summary_prompt_template.strip() or DEFAULT_CONTEXT_COMPACTION_PROMPT
+    summary_prompt_template = await prompt_template(summary_prompt_template, user)
     boundary_prefix = _message_prefix(messages[0])
     has_unique_prefix = (
         boundary_prefix and sum(_message_prefix(message) == boundary_prefix for message in [*compacted, *messages]) == 1
@@ -504,8 +519,7 @@ async def _generate_summary(
         prompt = replace_messages_variable(prompt, all_messages)
         prompt = replace_messages_variable(prompt, compacted, 'COMPACTED_MESSAGES')
         prompt = replace_messages_variable(prompt, messages, 'RECENT_MESSAGES')
-        prompt = prompt_variables_template(prompt, {'{{PREVIOUS_SUMMARY}}': summary or ''})
-        return await prompt_template(prompt, user)
+        return prompt_variables_template(prompt, {'{{PREVIOUS_SUMMARY}}': summary or ''})
 
     system_model_params = task_config.get('system_model.params') or {}
     if not isinstance(system_model_params, dict):
@@ -629,7 +643,7 @@ def _estimate_messages_tokens(messages: list[dict]) -> int:
             for item in content:
                 if not isinstance(item, dict):
                     total += _estimate_tokens(item)
-                elif item.get('type') in {'image', 'image_url'}:
+                elif item.get('type') in {'image', 'image_url', 'input_audio', 'video_url'}:
                     total += 1000
                 else:
                     total += _estimate_tokens(item.get('text') or item.get('content') or item)

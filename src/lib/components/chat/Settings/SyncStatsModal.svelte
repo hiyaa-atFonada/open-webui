@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { Confetti } from 'svelte-confetti';
 	import { toast } from 'svelte-sonner';
 	import { getContext, onMount, onDestroy, tick } from 'svelte';
@@ -12,6 +13,7 @@
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
+	import { announce } from '$lib/utils/announce';
 
 	const i18n = getContext('i18n');
 
@@ -28,7 +30,7 @@
 		const chatId = event.data?.data?.id ?? event.data?.id;
 		if (event.data?.type === 'verify:chat' && chatId) {
 			try {
-				const res = await exportSingleChatStats(localStorage.token, chatId);
+				const res = await exportSingleChatStats(getAccessToken(), chatId);
 				if (res && window.opener) {
 					window.opener.postMessage(
 						{
@@ -150,7 +152,7 @@
 
 		try {
 			// Get version info
-			const versionRes = await getVersion(localStorage.token).catch((err) => {
+			const versionRes = await getVersion(getAccessToken()).catch((err) => {
 				console.error('Failed to get version:', err);
 				return null;
 			});
@@ -170,7 +172,7 @@
 					searchParams.updated_at = eventData.lastSyncedChatUpdatedAt;
 				}
 
-				const res = await exportChatStats(localStorage.token, page, searchParams).catch((err) => {
+				const res = await exportChatStats(getAccessToken(), page, searchParams).catch((err) => {
 					throw new Error(err?.detail || err?.message || 'Failed to export chat stats');
 				});
 
@@ -199,6 +201,7 @@
 			postToOpener({ type: 'sync:complete' });
 			syncing = false;
 			completed = true;
+			announce($i18n.t('Sync Complete!'));
 		} catch (err: any) {
 			handleError(err?.message || 'An unexpected error occurred');
 		}
@@ -220,7 +223,7 @@
 
 		try {
 			// Get total count first (no filters for download - get all)
-			const initialRes = await exportChatStats(localStorage.token, 1, {}).catch(() => null);
+			const initialRes = await exportChatStats(getAccessToken(), 1, {}).catch(() => null);
 
 			if (initialRes?.total) {
 				total = initialRes.total;
@@ -230,14 +233,14 @@
 			await tick();
 
 			// Get version for filename
-			const versionRes = await getVersion(localStorage.token).catch(() => null);
+			const versionRes = await getVersion(getAccessToken()).catch(() => null);
 			const version = versionRes?.version ?? '0.0.0';
 			const filename = `open-webui-stats-${version}-${Date.now()}.json`;
 
 			// Start streaming download
 			const searchParams = eventData?.searchParams ?? {};
 			const [res, controller] = await downloadChatStats(
-				localStorage.token,
+				getAccessToken(),
 				searchParams.updated_at
 			).catch((err) => {
 				throw new Error(
@@ -330,6 +333,12 @@
 	className="bg-base-0 dark:bg-base-900 rounded-3xl"
 >
 	<div class="w-full">
+		<div class="sr-only" aria-live="polite" aria-atomic="true">
+			{error
+				? errorMessage || $i18n.t('There was an error syncing your stats. Please try again.')
+				: ''}
+		</div>
+
 		{#if completed}
 			<div class="px-4 py-4">
 				<div class="text-sm font-medium mb-1">{$i18n.t('Sync Complete!')}</div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	import { withListFocus } from '$lib/utils/listFocus';
 	import { getPageContext } from '$lib/utils/page';
 	import { goto as gotoApp } from '$app/navigation';
@@ -183,7 +184,7 @@
 		loading = true;
 		try {
 			const res = await getAutomationItems(
-				localStorage.token,
+				getAccessToken(),
 				query,
 				statusFilter,
 				page,
@@ -199,7 +200,7 @@
 				automations = res.items;
 				total = res.total;
 				// Not awaited, so the list's spinner doesn't wait on it.
-				getAutomationOwners(localStorage.token)
+				getAutomationOwners(getAccessToken())
 					.then((res) => (owners = res ?? owners))
 					.catch(() => {});
 			}
@@ -212,20 +213,20 @@
 
 	const ensureFolders = async () => {
 		if (foldersLoaded || ($folders ?? []).length > 0) return;
-		const res = await getFolders(localStorage.token).catch(() => null);
+		const res = await getFolders(getAccessToken()).catch(() => null);
 		if (res) folders.set(res);
 		foldersLoaded = true;
 	};
 
 	const ensureChannels = async () => {
 		if (channelsLoaded || ($channels ?? []).length > 0) return;
-		const res = await getChannels(localStorage.token).catch(() => null);
+		const res = await getChannels(getAccessToken()).catch(() => null);
 		if (res) channels.set(res);
 		channelsLoaded = true;
 	};
 
 	const toggleHandler = async (automation: AutomationResponse) => {
-		const res = await toggleAutomationById(localStorage.token, automation.id).catch((err) => {
+		const res = await toggleAutomationById(getAccessToken(), automation.id).catch((err) => {
 			toast.error(`${err}`);
 			return null;
 		});
@@ -248,7 +249,7 @@
 		if (targets.length === 0) return;
 
 		try {
-			await Promise.all(targets.map((a) => toggleAutomationById(localStorage.token, a.id)));
+			await Promise.all(targets.map((a) => toggleAutomationById(getAccessToken(), a.id)));
 			if (statusFilter !== 'all') page = 1;
 			await getAutomationList();
 		} catch (err) {
@@ -274,19 +275,17 @@
 	};
 
 	const run = async (automation: AutomationResponse, variables?: Record<string, any>) => {
-		const res = await runAutomationById(localStorage.token, automation.id, variables).catch(
-			(err) => {
-				toast.error(`${err}`);
-				return null;
-			}
-		);
+		const res = await runAutomationById(getAccessToken(), automation.id, variables).catch((err) => {
+			toast.error(`${err}`);
+			return null;
+		});
 		if (res) {
 			toast.success($i18n.t('Automation triggered'));
 		}
 	};
 
 	const deleteHandler = async (automation: AutomationResponse) => {
-		const res = await deleteAutomationById(localStorage.token, automation.id).catch((err) => {
+		const res = await deleteAutomationById(getAccessToken(), automation.id).catch((err) => {
 			toast.error(`${err}`);
 			return null;
 		});
@@ -333,7 +332,7 @@
 
 		do {
 			const res = await getAutomationItems(
-				localStorage.token,
+				getAccessToken(),
 				query,
 				status,
 				currentPage,
@@ -386,10 +385,12 @@
 		}
 
 		await ensureFolders();
-		const validFolderIds = new Set(($folders ?? []).map((folder) => folder.id));
+		const validFolderIds = new Set(
+			($folders ?? []).filter((folder) => folder.write_access).map((folder) => folder.id)
+		);
 
 		for (const automation of automationItems) {
-			await createAutomation(localStorage.token, {
+			await createAutomation(getAccessToken(), {
 				name: automation.name,
 				folder_id: validFolderIds.has(automation.folder_id) ? automation.folder_id : null,
 				data: automation.data,
@@ -537,10 +538,19 @@
 					</div>
 				{/if}
 
+				<div class="sr-only" aria-live="polite" aria-atomic="true">
+					{#if (query || statusFilter !== 'all' || ownerFilter !== 'all' || selectedOwners.length) && automations !== null && !loading}
+						{(total ?? automations.length === 0)
+							? $i18n.t('No results found')
+							: (total ?? automations.length === 1)
+								? $i18n.t('1 item')
+								: $i18n.t('{{count}} items', { count: total ?? automations.length })}
+					{/if}
+				</div>
 				<label
 					class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
 				>
-					<Icon name="search" size={14} class="shrink-0" />
+					<Icon name="search" class="size-3.5 shrink-0" />
 					<input
 						bind:this={searchInput}
 						class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
@@ -598,11 +608,11 @@
 							</button>
 							<hr class="border-base-50/30 dark:border-base-800/30" />
 							<button type="button" on:click={() => automationsImportInputElement?.click()}>
-								<Icon name="upload" size={14} />
+								<Icon name="upload" class="size-3.5" />
 								<span class="flex-1 text-start">{$i18n.t('Import JSON')}</span>
 							</button>
 							<button type="button" on:click={exportAutomations}>
-								<Icon name="download" size={14} />
+								<Icon name="download" class="size-3.5" />
 								<span class="flex-1 text-start">{$i18n.t('Export JSON')}</span>
 							</button>
 						</DropdownMenu>
@@ -631,11 +641,11 @@
 									await gotoApp('/');
 								}}
 							>
-								<Icon name="chat-bubble" size={14} />
+								<Icon name="chat-bubble" class="size-3.5" />
 								<span class="flex-1 text-start">{$i18n.t('Create with chat')}</span>
 							</button>
 							<button type="button" on:click={newAutomationHandler}>
-								<Icon name="pencil" size={14} />
+								<Icon name="pencil" class="size-3.5" />
 								<span class="flex-1 text-start">{$i18n.t('Create manually')}</span>
 							</button>
 						</DropdownMenu>
@@ -643,7 +653,11 @@
 				</div>
 			</div>
 
-			<FilterChips sections={filterSections} onOpen={() => filterMenu?.open()} />
+			<FilterChips
+				sections={filterSections}
+				onOpen={() => filterMenu?.open()}
+				onClear={() => filterMenu?.focus()}
+			/>
 
 			{#if automations === null || loading}
 				<div class="flex min-h-[calc(100dvh-13rem)] w-full items-center justify-center">
@@ -704,7 +718,7 @@
 							</div>
 
 							<!-- The owner's avatar beside the last run, like chats in the folder view. -->
-							<div class="flex w-28 shrink-0 items-center justify-end gap-2 self-center">
+							<div class="flex shrink-0 items-center justify-end gap-2 self-center md:w-28">
 								<div class="hidden shrink-0 md:flex" role="presentation" on:click|stopPropagation>
 									<ChatParticipants
 										owner={{ id: automation.user_id, name: automation.user?.name ?? null }}
@@ -773,7 +787,7 @@
 												class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 												type="button"
 												data-focus-row={automation.id}
-												aria-label={$i18n.t('Automation Menu')}
+												aria-label={$i18n.t('More')}
 												on:click={(e) => {
 													e.preventDefault();
 													e.stopPropagation();
