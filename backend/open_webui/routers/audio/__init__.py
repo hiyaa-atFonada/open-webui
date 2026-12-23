@@ -865,7 +865,7 @@ async def _tts_fonadalabs(request, payload, file_path, file_body_path, user):
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 5000:
         raise HTTPException(400, 'FonadaLabs TTS text must contain 1 to 5,000 characters.')
 
-    form = aiohttp.FormData()
+    form = aiohttp.FormData(default_to_multipart=True)
     for field, value in {
         'text': text,
         'model': 'klone_v3_flash',
